@@ -1,11 +1,11 @@
 import { formatTerm, type Plan, resetPlan, setStartTerm } from '@study-plan/shared'
 import { useNavigate } from '@tanstack/react-router'
-import { Download, EllipsisVertical, Moon, Sun, Upload } from 'lucide-react'
+import { Download, EllipsisVertical, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { isLocale, LOCALES } from '../i18n/config.ts'
 import { currentLocale } from '../i18n/index.ts'
-import { setTheme, useTheme } from '../lib/theme.ts'
+import { setTheme, THEME_CHOICES, type ThemeChoice, useThemeChoice } from '../lib/theme.ts'
 import { useGuestStore } from '../store/guest-store.ts'
 import { AccountButton } from './account-button.tsx'
 import { useAccountSync } from './account-sync.tsx'
@@ -36,7 +36,7 @@ import { useExportPlan } from './use-export-plan.ts'
 
 export function AppHeader({ plan }: { plan: Plan }) {
   const { t, i18n } = useTranslation(['board', 'common', 'dialogs'])
-  const theme = useTheme()
+  const themeChoice = useThemeChoice()
   const importer = useImportPlan()
   const locale = isLocale(i18n.resolvedLanguage) ? i18n.resolvedLanguage : 'de'
   const store = useGuestStore()
@@ -129,14 +129,19 @@ export function AppHeader({ plan }: { plan: Plan }) {
               </MenuItem>
               <div className="sm:hidden">
                 <MenuSeparator />
-                <MenuItem onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
-                  {theme === 'dark' ? (
-                    <Sun aria-hidden className="size-4" />
-                  ) : (
-                    <Moon aria-hidden className="size-4" />
-                  )}
-                  {t(theme === 'dark' ? 'common:theme.toLight' : 'common:theme.toDark')}
-                </MenuItem>
+                <MenuGroup>
+                  <MenuGroupLabel>{t('common:theme.label')}</MenuGroupLabel>
+                  <MenuRadioGroup
+                    value={themeChoice}
+                    onValueChange={(value) => setTheme(value as ThemeChoice)}
+                  >
+                    {THEME_CHOICES.map((option) => (
+                      <MenuRadioItem key={option} value={option}>
+                        {t(`common:theme.${option}`)}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuGroup>
                 <MenuGroup>
                   <MenuGroupLabel>{t('common:language.label')}</MenuGroupLabel>
                   <MenuRadioGroup
@@ -159,7 +164,9 @@ export function AppHeader({ plan }: { plan: Plan }) {
       </div>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <h1 className="text-lg font-semibold break-words sm:truncate sm:text-xl">{plan.name}</h1>
+          <h1 title={plan.name} className="text-lg font-semibold break-words sm:truncate sm:text-xl">
+            {plan.name}
+          </h1>
           {/* Regulation names can be a whole paragraph; phones show two lines, wider screens one. */}
           <p
             title={`${plan.preset.universityName} · ${plan.preset.poVersion}`}
@@ -193,27 +200,24 @@ export function AppHeader({ plan }: { plan: Plan }) {
         open={restoreOpen}
         onOpenChange={setRestoreOpen}
         title={t('header.restoreDefaultTitle')}
-        description={
-          <>
-            <span className="block">{t('header.restoreDefaultDescription')}</span>
-            <label className="mt-3 flex items-start gap-2 text-zinc-900 dark:text-zinc-100">
-              <input
-                type="checkbox"
-                className="mt-0.5 size-4 accent-indigo-600"
-                checked={clearResults}
-                onChange={(event) => setClearResults(event.target.checked)}
-              />
-              <span>{t('header.restoreDefaultClearResults')}</span>
-            </label>
-          </>
-        }
+        description={t('header.restoreDefaultDescription')}
         confirmLabel={t('header.restoreDefaultConfirm')}
         destructive={clearResults}
         onConfirm={() => {
           store.updatePlan((current) => resetPlan(current, { clearResults }))
           announce(t(clearResults ? 'header.restoreDefaultDoneCleared' : 'header.restoreDefaultDone'))
         }}
-      />
+      >
+        <label className="mt-3 flex items-start gap-2 text-sm text-zinc-900 dark:text-zinc-100">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 accent-indigo-600"
+            checked={clearResults}
+            onChange={(event) => setClearResults(event.target.checked)}
+          />
+          <span>{t('header.restoreDefaultClearResults')}</span>
+        </label>
+      </ConfirmDialog>
       <ConfirmDialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}

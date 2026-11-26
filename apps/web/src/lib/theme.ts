@@ -30,13 +30,21 @@ export function applyTheme(theme: Theme = currentTheme()): void {
   root.style.colorScheme = theme
 }
 
-export function setTheme(theme: Theme): void {
+export const THEME_CHOICES = ['light', 'dark', 'system'] as const
+export type ThemeChoice = (typeof THEME_CHOICES)[number]
+
+/** What the student picked; 'system' while there is no explicit choice. */
+export const themeChoice = (): ThemeChoice => savedTheme() ?? 'system'
+
+/** 'system' forgets the explicit choice, so the system setting decides again. */
+export function setTheme(choice: ThemeChoice): void {
   try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme)
+    if (choice === 'system') window.localStorage.removeItem(THEME_STORAGE_KEY)
+    else window.localStorage.setItem(THEME_STORAGE_KEY, choice)
   } catch {
     // Without storage the choice lasts until the page is reloaded.
   }
-  applyTheme(theme)
+  applyTheme(choice === 'system' ? currentTheme() : choice)
   for (const listener of listeners) listener()
 }
 
@@ -64,3 +72,5 @@ function subscribe(listener: () => void): () => void {
 }
 
 export const useTheme = (): Theme => useSyncExternalStore(subscribe, currentTheme, () => 'light')
+
+export const useThemeChoice = (): ThemeChoice => useSyncExternalStore(subscribe, themeChoice, () => 'system')

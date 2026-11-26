@@ -1,22 +1,29 @@
 import { Moon, Sun } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { setTheme, useTheme } from '../lib/theme.ts'
+import { setTheme, THEME_CHOICES, type ThemeChoice, useTheme, useThemeChoice } from '../lib/theme.ts'
 import { Button } from './ui/button.tsx'
+import { MenuContent, MenuRadioGroup, MenuRadioItem, MenuRoot, MenuTrigger } from './ui/menu.tsx'
 
-/** Switches between light and dark. Until the first click the system setting decides. */
+/** Light, dark or the system setting. Until the first choice the system setting decides. */
 export function ThemeToggle() {
   const { t } = useTranslation()
   const theme = useTheme()
-  const label = t(theme === 'dark' ? 'theme.toLight' : 'theme.toDark')
+  const choice = useThemeChoice()
+  const label = t('theme.label')
   return (
-    <Button
-      variant="ghost"
-      size="icon"
-      aria-label={label}
-      title={label}
-      onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-    >
-      {theme === 'dark' ? <Sun aria-hidden className="size-4" /> : <Moon aria-hidden className="size-4" />}
-    </Button>
+    <MenuRoot>
+      <MenuTrigger render={<Button variant="ghost" size="icon" aria-label={label} title={label} />}>
+        {theme === 'dark' ? <Moon aria-hidden className="size-4" /> : <Sun aria-hidden className="size-4" />}
+      </MenuTrigger>
+      <MenuContent>
+        <MenuRadioGroup value={choice} onValueChange={(value) => setTheme(value as ThemeChoice)}>
+          {THEME_CHOICES.map((option) => (
+            <MenuRadioItem key={option} value={option}>
+              {t(`theme.${option}`)}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuContent>
+    </MenuRoot>
   )
 }

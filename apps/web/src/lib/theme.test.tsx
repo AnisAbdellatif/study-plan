@@ -23,26 +23,43 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+async function pick(user: ReturnType<typeof userEvent.setup>, trigger: string, option: string) {
+  await user.click(await screen.findByRole('button', { name: trigger }))
+  await user.click(await screen.findByRole('menuitemradio', { name: option }))
+}
+
 describe('theme toggle', () => {
-  it('switches between light and dark next to the language dropdown and remembers the choice', async () => {
+  it('offers light, dark and system next to the language dropdown and remembers the choice', async () => {
     const user = renderStart()
-    const toDark = await screen.findByRole('button', { name: 'Zu dunklem Design wechseln' })
     expect(document.documentElement).not.toHaveClass('dark')
 
-    await user.click(toDark)
+    await pick(user, 'Design', 'Dunkel')
     expect(document.documentElement).toHaveClass('dark')
     expect(document.documentElement.style.colorScheme).toBe('dark')
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
 
-    await user.click(screen.getByRole('button', { name: 'Zu hellem Design wechseln' }))
+    await pick(user, 'Design', 'Hell')
     expect(document.documentElement).not.toHaveClass('dark')
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
+  })
+
+  it('returns to the system setting', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-color-scheme: dark)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'light')
+    const user = renderStart()
+    await pick(user, 'Design', 'System')
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull()
+    expect(document.documentElement).toHaveClass('dark')
   })
 
   it('is labelled in English', async () => {
     await i18n.changeLanguage('en')
     renderStart()
-    expect(await screen.findByRole('button', { name: 'Switch to dark theme' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Theme' })).toBeInTheDocument()
   })
 
   it('follows the system setting until the student chooses', () => {
