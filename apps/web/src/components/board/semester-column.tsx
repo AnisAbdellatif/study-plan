@@ -306,6 +306,7 @@ export const SemesterColumn = memo(function SemesterColumn({
           ) : null}
           <h2
             id={headingId}
+            tabIndex={-1}
             className={cn(
               'flex-1 text-sm font-semibold',
               column.isCurrent && 'text-indigo-900 dark:text-indigo-100',

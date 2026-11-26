@@ -2,14 +2,21 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  type ErrorComponentProps,
+  Link,
   lazyRouteComponent,
   Outlet,
+  useMatches,
 } from '@tanstack/react-router'
+import { useTranslation } from 'react-i18next'
 import { AccountSyncProvider } from './components/account-sync.tsx'
 import { AnnouncerProvider } from './components/announcer.tsx'
 import { LocaleSync } from './components/locale-sync.tsx'
 import { SiteFooter } from './components/site-footer.tsx'
 import { SiteHeader } from './components/site-header.tsx'
+import { Button } from './components/ui/button.tsx'
+import { LoadingText } from './components/ui/spinner.tsx'
+import { useDocumentTitle } from './lib/use-document-title.ts'
 import { validateAdminSearch } from './routes/admin-tabs.ts'
 import { BoardPage } from './routes/board-page.tsx'
 import { LandingPage } from './routes/landing-page.tsx'
@@ -38,10 +45,111 @@ const UpdateProgrammePage = lazyRouteComponent(
   'UpdateProgrammePage',
 )
 
+/** Keys of `common:pageTitles`; a route without one keeps the title it sets itself (the print page). */
+type PageTitleKey =
+  | 'plan'
+  | 'start'
+  | 'update'
+  | 'signIn'
+  | 'signUp'
+  | 'forgot'
+  | 'reset'
+  | 'account'
+  | 'legalNotice'
+  | 'privacy'
+  | 'shared'
+  | 'unsubscribe'
+  | 'admin'
+  | 'contact'
+  | 'calendar'
+  | 'about'
+
+declare module '@tanstack/react-router' {
+  interface StaticDataRouteOption {
+    title?: PageTitleKey
+  }
+}
+
+function PageTitle({ page }: { page: PageTitleKey }) {
+  const { t } = useTranslation('common')
+  useDocumentTitle(t(`pageTitles.${page}`))
+  return null
+}
+
+function RouteTitle() {
+  const page = useMatches({ select: (matches) => matches.at(-1)?.staticData.title })
+  return page ? <PageTitle page={page} /> : null
+}
+
+/** Moves focus past the header; pages each render their own main element. */
+function SkipLink() {
+  const { t } = useTranslation('common')
+  return (
+    // biome-ignore lint/a11y/useValidAnchor: a real skip link; the click handler also moves focus, which a hash alone doesn't do for a tabindex=-1 main
+    <a
+      href="#main"
+      className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-white focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:shadow-lg focus:ring-2 focus:ring-indigo-600 dark:focus:bg-zinc-900"
+      onClick={(event) => {
+        const main = document.querySelector('main')
+        if (!main) return
+        event.preventDefault()
+        main.id = 'main'
+        main.tabIndex = -1
+        main.focus()
+      }}
+    >
+      {t('skipToContent')}
+    </a>
+  )
+}
+
+const isStaleChunk = (error: unknown) =>
+  /dynamically imported module|importing a module script|loading chunk|loading css chunk/i.test(
+    error instanceof Error ? error.message : '',
+  )
+
+function RouteError({ error }: ErrorComponentProps) {
+  const { t } = useTranslation('common')
+  return (
+    <div role="alert" className="mx-auto max-w-md space-y-4 px-4 py-16 text-center">
+      <h1 className="text-xl font-semibold">{t('routeError.title')}</h1>
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">
+        {t(isStaleChunk(error) ? 'routeError.stale' : 'routeError.body')}
+      </p>
+      <Button variant="primary" onClick={() => window.location.reload()}>
+        {t('routeError.reload')}
+      </Button>
+    </div>
+  )
+}
+
+function RouteNotFound() {
+  const { t } = useTranslation('common')
+  return (
+    <main className="mx-auto max-w-md space-y-4 px-4 py-16 text-center">
+      <h1 className="text-xl font-semibold">{t('notFound.title')}</h1>
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">{t('notFound.body')}</p>
+      <Link
+        to="/"
+        className="inline-block text-sm font-medium text-indigo-700 underline dark:text-indigo-300"
+      >
+        {t('notFound.home')}
+      </Link>
+    </main>
+  )
+}
+
+function RoutePending() {
+  const { t } = useTranslation('common')
+  return <LoadingText className="justify-center py-16">{t('loading')}</LoadingText>
+}
+
 const rootRoute = createRootRoute({
   component: () => (
     <AnnouncerProvider>
       <AccountSyncProvider>
+        <SkipLink />
+        <RouteTitle />
         {/* At least one screen tall, with the page growing, so the footer sits at the bottom of short pages. */}
         <div className="flex min-h-dvh flex-col">
           <SiteHeader />
@@ -56,14 +164,25 @@ const rootRoute = createRootRoute({
   ),
 })
 
-const boardRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: BoardPage })
+const boardRoute = createRoute({
+  staticData: { title: 'plan' },
+  getParentRoute: () => rootRoute,
+  path: '/',
+  component: BoardPage,
+})
 const startRoute = createRoute({
+  staticData: { title: 'start' },
   getParentRoute: () => rootRoute,
   path: '/start',
   validateSearch: validateStartSearch,
   component: StartPage,
 })
-const aboutRoute = createRoute({ getParentRoute: () => rootRoute, path: '/about', component: LandingPage })
+const aboutRoute = createRoute({
+  staticData: { title: 'about' },
+  getParentRoute: () => rootRoute,
+  path: '/about',
+  component: LandingPage,
+})
 const printRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/print',
@@ -71,64 +190,81 @@ const printRoute = createRoute({
   component: PrintPage,
 })
 const updateProgrammeRoute = createRoute({
+  staticData: { title: 'update' },
   getParentRoute: () => rootRoute,
   path: '/plan/update',
   component: UpdateProgrammePage,
 })
-const signInRoute = createRoute({ getParentRoute: () => rootRoute, path: '/sign-in', component: SignInPage })
+const signInRoute = createRoute({
+  staticData: { title: 'signIn' },
+  getParentRoute: () => rootRoute,
+  path: '/sign-in',
+  component: SignInPage,
+})
 const signUpRoute = createRoute({
+  staticData: { title: 'signUp' },
   getParentRoute: () => rootRoute,
   path: '/sign-up',
   component: SignUpPage,
 })
 const forgotRoute = createRoute({
+  staticData: { title: 'forgot' },
   getParentRoute: () => rootRoute,
   path: '/forgot-password',
   component: ForgotPasswordPage,
 })
 const resetRoute = createRoute({
+  staticData: { title: 'reset' },
   getParentRoute: () => rootRoute,
   path: '/reset-password',
   component: ResetPasswordPage,
 })
 const accountRoute = createRoute({
+  staticData: { title: 'account' },
   getParentRoute: () => rootRoute,
   path: '/account',
   component: AccountPage,
 })
 const impressumRoute = createRoute({
+  staticData: { title: 'legalNotice' },
   getParentRoute: () => rootRoute,
   path: '/legal-notice',
   component: ImpressumPage,
 })
 const datenschutzRoute = createRoute({
+  staticData: { title: 'privacy' },
   getParentRoute: () => rootRoute,
   path: '/privacy',
   component: DatenschutzPage,
 })
 const calendarRoute = createRoute({
+  staticData: { title: 'calendar' },
   getParentRoute: () => rootRoute,
   path: '/calendar',
   component: CalendarPage,
 })
 const contactRoute = createRoute({
+  staticData: { title: 'contact' },
   getParentRoute: () => rootRoute,
   path: '/contact',
   component: ContactPage,
 })
 const sharedRoute = createRoute({
+  staticData: { title: 'shared' },
   getParentRoute: () => rootRoute,
   path: '/shared/$token',
   component: SharedPlanPage,
 })
 
 const unsubscribeRoute = createRoute({
+  staticData: { title: 'unsubscribe' },
   getParentRoute: () => rootRoute,
   path: '/unsubscribe',
   component: UnsubscribePage,
 })
 
 const adminRoute = createRoute({
+  staticData: { title: 'admin' },
   getParentRoute: () => rootRoute,
   path: '/admin',
   validateSearch: validateAdminSearch,
@@ -157,7 +293,14 @@ export const routeTree = rootRoute.addChildren([
 
 type RouterOptions = Parameters<typeof createRouter<typeof routeTree>>[0]
 
-export const createAppRouter = (history?: RouterOptions['history']) => createRouter({ routeTree, history })
+export const createAppRouter = (history?: RouterOptions['history']) =>
+  createRouter({
+    routeTree,
+    history,
+    defaultNotFoundComponent: RouteNotFound,
+    defaultErrorComponent: RouteError,
+    defaultPendingComponent: RoutePending,
+  })
 
 export type AppRouter = ReturnType<typeof createAppRouter>
 

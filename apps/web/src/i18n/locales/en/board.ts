@@ -549,7 +549,11 @@ export const board = {
     },
     kindChanged: '{{column}}: {{kind}}',
   },
+  undo: {
+    button: 'Undo',
+  },
   announce: {
+    undone: 'Last change undone',
     moved: '{{name}} moved to {{column}}',
     semesterInserted: 'New semester inserted at position {{number}}',
     semesterMoved: 'Semester moved to position {{number}}',

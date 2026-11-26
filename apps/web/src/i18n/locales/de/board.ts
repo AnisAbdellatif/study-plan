@@ -548,7 +548,11 @@ export const board = {
     },
     kindChanged: '{{column}}: {{kind}}',
   },
+  undo: {
+    button: 'Rückgängig',
+  },
   announce: {
+    undone: 'Letzte Änderung rückgängig gemacht',
     moved: '{{name}} nach {{column}} verschoben',
     semesterInserted: 'Neues Semester an Position {{number}} eingefügt',
     semesterMoved: 'Semester an Position {{number}} verschoben',

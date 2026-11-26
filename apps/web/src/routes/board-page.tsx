@@ -39,7 +39,7 @@ import {
   updateCustomModule,
   validatePlan,
 } from '@study-plan/shared'
-import { ChartNoAxesColumn, LayoutGrid, ListChecks, MessageCircle } from 'lucide-react'
+import { ChartNoAxesColumn, LayoutGrid, ListChecks, MessageCircle, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AccountSyncBanner } from '../components/account-sync.tsx'
@@ -48,6 +48,7 @@ import { AppHeader } from '../components/app-header.tsx'
 import type { BoardActions } from '../components/board/board-actions.ts'
 import { CustomModuleDialog, type CustomModuleTarget } from '../components/board/custom-module-dialog.tsx'
 import { GradeDialog } from '../components/board/grade-dialog.tsx'
+import { keepFocus } from '../components/board/keep-focus.ts'
 import { ModuleDetailsDialog } from '../components/board/module-details-dialog.tsx'
 import { type PickerTarget, PlaceholderPickerDialog } from '../components/board/placeholder-picker-dialog.tsx'
 import { PlanInsights } from '../components/board/plan-insights.tsx'
@@ -196,11 +197,43 @@ function Board({ plan }: { plan: Plan }) {
     [plan],
   )
 
+  /** One step back: the plan before the last board change. It only applies while that change is still the latest. */
+  const [undo, setUndo] = useState<{ before: Plan; after: Plan } | null>(null)
+  const canUndo = undo !== null && plan === undo.after
+  const undoLast = useCallback(() => {
+    if (!undo || store.getState().plan !== undo.after) return
+    const { before } = undo
+    store.updatePlan(() => before)
+    setUndo(null)
+    announce(t('announce.undone'))
+  }, [undo, store, announce, t])
+  // Ctrl/Cmd+Z, unless a text field (its own undo) or a dialog has focus.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey) || event.shiftKey || !canUndo)
+        return
+      const target = event.target as HTMLElement | null
+      if (
+        target?.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="alertdialog"]')
+      )
+        return
+      event.preventDefault()
+      undoLast()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [canUndo, undoLast])
+
   /** Applies a plan change; an outdated or invalid action is announced instead of breaking the page. */
   const apply = useCallback(
     (update: (current: Plan) => Plan): boolean => {
+      const restoreFocus = keepFocus()
+      const before = store.getState().plan
       try {
         store.updatePlan(update)
+        restoreFocus()
+        const after = store.getState().plan
+        if (before && after) setUndo({ before, after })
         return true
       } catch (error) {
         if (!(error instanceof PlanError)) throw error
@@ -548,6 +581,14 @@ function Board({ plan }: { plan: Plan }) {
         onSave={saveResult}
         onClose={() => setGradingCode(null)}
       />
+      {canUndo ? (
+        <div className="fixed bottom-24 left-4 z-40 print:hidden sm:bottom-6 sm:left-6">
+          <Button variant="secondary" className="shadow-lg" onClick={undoLast}>
+            <Undo2 aria-hidden className="size-4" />
+            {t('undo.button')}
+          </Button>
+        </div>
+      ) : null}
       {activeSelection.length > 0 ? (
         // Floats above the phone navigation and the assistant button; Esc cancels as well.
         <section
