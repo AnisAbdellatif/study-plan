@@ -39,6 +39,7 @@ export function createRateLimiter({
 /** The client IP from the trusted proxy header, or one shared bucket when no header is configured. */
 export function clientKey(headers: Headers, ipAddressHeaders: readonly string[] | undefined): string {
   for (const name of ipAddressHeaders ?? []) {
+    // The first X-Forwarded-For entry is client-controlled; safe only because Caddy, our sole entry, overwrites it.
     const value = headers.get(name)?.split(',')[0]?.trim()
     if (value) return value
   }

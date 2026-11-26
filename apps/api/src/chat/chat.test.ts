@@ -129,6 +129,23 @@ describe('runChat', () => {
     expect(llm.requests[1]?.messages.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'c1' })
   })
 
+  it('aborts the model call once the whole question runs out of time', async () => {
+    const llm = createScriptedLlm([
+      (request) =>
+        new Promise((_, reject) =>
+          request.signal?.addEventListener('abort', () => reject(request.signal?.reason)),
+        ),
+    ])
+    const asked = runChat({
+      llm,
+      programme,
+      history: [{ role: 'user', content: 'Hallo' }],
+      locale: 'de',
+      deadlineMs: 10,
+    })
+    await expect(asked).rejects.toMatchObject({ name: 'TimeoutError' })
+  })
+
   it('forces an answer without tools when the model keeps calling them', async () => {
     const llm = createScriptedLlm([
       (request) =>

@@ -94,6 +94,8 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       env.SUPERADMIN_PASSWORD ? null : 'SUPERADMIN_PASSWORD',
     ].filter((name): name is string => name !== null)
     if (missing.length > 0) throw new Error(`Missing required production settings: ${missing.join(', ')}`)
+    if (!env.IP_ADDRESS_HEADER)
+      console.warn('[config] IP_ADDRESS_HEADER is unset: every visitor shares one rate-limit bucket')
   }
 
   const superadminEmail =

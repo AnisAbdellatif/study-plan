@@ -1,6 +1,7 @@
 import { type CustomPresetResult, type Preset, parseCustomPreset } from '@study-plan/shared'
 import { and, asc, eq, ne } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
+import { etag } from 'hono/etag'
 import { z } from 'zod'
 import type { Database } from '../db/connection.ts'
 import { preset } from '../db/schema.ts'
@@ -75,6 +76,9 @@ export function isUniqueViolation(error: unknown): boolean {
 /** Public: the presets students pick on the start page. No account needed. */
 export function presetRoutes(db: Database) {
   const routes = new Hono<AppEnv>()
+  // The same for every visitor, so shared caches may keep it; the ETag (a hash of the body) answers revalidation.
+  const PUBLIC_CACHE = 'public, max-age=300'
+  routes.use(etag({ weak: true }))
 
   routes.get('/', async (c) => {
     const presets = await db
@@ -86,6 +90,7 @@ export function presetRoutes(db: Database) {
         asc(preset.degree),
         asc(preset.poVersion),
       )
+    c.header('Cache-Control', PUBLIC_CACHE)
     return c.json({ presets })
   })
 
@@ -94,6 +99,7 @@ export function presetRoutes(db: Database) {
     if (!id) return c.json({ error: 'not_found' }, 404)
     const [row] = await db.select({ document: preset.document }).from(preset).where(eq(preset.id, id))
     if (!row) return c.json({ error: 'not_found' }, 404)
+    c.header('Cache-Control', PUBLIC_CACHE)
     return c.json({ preset: row.document })
   })
 

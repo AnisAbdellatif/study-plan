@@ -27,7 +27,7 @@ import {
   user as userTable,
 } from './db/schema.ts'
 import { createScriptedLlm } from './llm/scripted.ts'
-import type { LlmModelInfo } from './llm/types.ts'
+import { LlmError, type LlmModelInfo } from './llm/types.ts'
 import { createMemoryMailer, type Mailer } from './mail.ts'
 import { berlinDate, runReminders, UNSUBSCRIBE_PATH, verifyUnsubscribeToken } from './reminders.ts'
 import { ensureSuperadmin } from './roles.ts'
@@ -651,6 +651,41 @@ describe('chat', () => {
 
     // The app without a model reports the chat as unavailable.
     expect(await json(await call('/api/chat/status', { cookie }))).toMatchObject({ available: false })
+  })
+
+  it('gives the message back only when no model call was billed', async () => {
+    const llm = createScriptedLlm([
+      (request) => {
+        if (request.messages.at(-1)?.content === 'billed')
+          return { toolCalls: [{ id: 'c1', name: 'get_module', arguments: '{}' }] }
+        throw new LlmError('unavailable', 'down')
+      },
+    ])
+    const chatApp = createApp({ config, db: connection.db, auth, mailer, llm })
+    const cookie = await registerVerifiedUser('chat-refund@example.org')
+    const created = await json<{ id: string }>(
+      await call('/api/plans', {
+        method: 'POST',
+        cookie,
+        body: { document: sealedDocument(planDocument('P').plan) },
+      }),
+    )
+    const ask = (content: string) =>
+      chatApp.request('/api/chat', {
+        method: 'POST',
+        headers: { origin: config.publicOrigin, 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ planId: created.id, locale: 'de', messages: [{ role: 'user', content }] }),
+      })
+    const remaining = async () =>
+      (await json<{ remaining: number }>(await chatApp.request('/api/chat/status', { headers: { cookie } })))
+        .remaining
+
+    // The first call fails: nothing was billed, so the message is given back.
+    expect((await ask('free')).status).toBe(502)
+    expect(await remaining()).toBe(20)
+    // A model call was billed before the failure: the message counts.
+    expect((await ask('billed')).status).toBe(502)
+    expect(await remaining()).toBe(19)
   })
 
   it('lets admins switch the model once it exists and supports tools, and asks to confirm a paid one', async () => {
@@ -1353,6 +1388,15 @@ describe('admin', () => {
         preset.university.name,
       ])
       expect(listed.presets[1]).toEqual({ ...summary })
+
+      // Shared caches may keep the public list; a matching ETag gets 304.
+      const fresh = await call('/api/presets')
+      expect(fresh.headers.get('cache-control')).toBe('public, max-age=300')
+      const tag = fresh.headers.get('etag') ?? ''
+      expect(tag).toMatch(/^W\//)
+      const revalidated = await app.request('/api/presets', { headers: { 'if-none-match': tag } })
+      expect(revalidated.status).toBe(304)
+      expect(revalidated.headers.get('cache-control')).toBe('public, max-age=300')
 
       const loaded = await json<{ preset: { id: string; modules: unknown[] } }>(
         await call(`/api/presets/${summary.id}`),

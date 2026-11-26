@@ -84,6 +84,9 @@ export function createAuth({ config, db, mailer }: AuthDependencies) {
       updateAge: DAY,
       // Deleting the account needs a sign-in within the last 10 minutes or the password.
       freshAge: 10 * 60,
+      // Saves a session lookup per request; a revoked session stays usable for up to 5 minutes. Roles are always
+      // read from the database (routes/admin.ts), never from this cache.
+      cookieCache: { enabled: true, maxAge: 5 * 60 },
     },
     rateLimit: {
       enabled: config.env !== 'test',

@@ -34,11 +34,12 @@ export function decryptSourceUrl(secret: string, sealed: string): string | null 
   if (version !== VERSION || !iv || !data) return null
   try {
     const bytes = Buffer.from(data, 'base64url')
-    const decipher = createDecipheriv(
-      'aes-256-gcm',
-      deriveKey(secret, 'calendar-source-url'),
-      Buffer.from(iv, 'base64url'),
-    )
+    const nonce = Buffer.from(iv, 'base64url')
+    // A truncated tag would otherwise be accepted as a shorter, easier to forge one.
+    if (nonce.length !== 12 || bytes.length < 16) return null
+    const decipher = createDecipheriv('aes-256-gcm', deriveKey(secret, 'calendar-source-url'), nonce, {
+      authTagLength: 16,
+    })
     decipher.setAuthTag(bytes.subarray(bytes.length - 16))
     return Buffer.concat([decipher.update(bytes.subarray(0, bytes.length - 16)), decipher.final()]).toString(
       'utf8',

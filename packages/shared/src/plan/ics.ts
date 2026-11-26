@@ -10,7 +10,11 @@ export interface IcsOptions {
 
 /** Escapes TEXT values (RFC 5545 3.3.11). */
 export const escapeIcsText = (value: string): string =>
-  value.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
+  value
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r\n|\r|\n/g, '\\n')
 
 const compactDate = (isoDate: string): string => isoDate.replaceAll('-', '')
 

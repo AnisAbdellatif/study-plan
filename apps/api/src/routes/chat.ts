@@ -109,7 +109,8 @@ export function chatRoutes(db: Database, llm: LlmClient | undefined) {
       })
     } catch (error) {
       await record('failed')
-      await refundChatMessage(db, userId)
+      // Refunding after billed calls or a client abort would let users bypass the daily limit.
+      if (meter.calls().length === 0 && !c.req.raw.signal.aborted) await refundChatMessage(db, userId)
       if (!(error instanceof LlmError)) throw error
       // The error message is built from the status and OpenRouter's own error text (limits, routing, credits);
       // questions and answers never go to the logs.
