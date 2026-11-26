@@ -79,7 +79,8 @@ export const account = pgTable(
     id: text('id').primaryKey(),
     accountId: text('account_id').notNull(),
     providerId: text('provider_id').notNull(),
-    issuer: text('issuer').notNull(),
+    /** Written by Better Auth 1.7.0-1.7.2 only; kept nullable so existing rows keep their value. */
+    issuer: text('issuer'),
     userId: text('user_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
@@ -93,10 +94,7 @@ export const account = pgTable(
     password: text('password'),
     ...timestamps(),
   },
-  (table) => [
-    index('account_user_id_idx').on(table.userId),
-    uniqueIndex('account_issuer_account_id_idx').on(table.issuer, table.accountId),
-  ],
+  (table) => [index('account_user_id_idx').on(table.userId)],
 )
 
 export const verification = pgTable(

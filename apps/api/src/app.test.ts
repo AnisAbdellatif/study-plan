@@ -1442,11 +1442,7 @@ describe('admin', () => {
       const row = await userRow('chef@example.org')
       expect(row).toMatchObject({ role: 'superadmin', emailVerified: true, name: 'Chef' })
       const [created] = await connection.db.select().from(account).where(eq(account.userId, row.id))
-      const [signedUp] = await connection.db
-        .select()
-        .from(account)
-        .where(eq(account.userId, (await userRow('admin@example.org')).id))
-      expect(created).toMatchObject({ providerId: 'credential', issuer: signedUp?.issuer })
+      expect(created).toMatchObject({ providerId: 'credential', accountId: row.id })
 
       expect(
         await ensureSuperadmin(connection.db, auth, { ...SUPERADMIN, password: 'ein-anderes-passwort' }),

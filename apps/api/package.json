@@ -10,20 +10,20 @@
     "db:migrate": "bun src/db/migrate-cli.ts"
   },
   "dependencies": {
-    "@electric-sql/pglite": "^0.5.8",
+    "@electric-sql/pglite": "^0.5.17",
     "@study-plan/shared": "workspace:*",
-    "better-auth": "^1.7.2",
-    "drizzle-orm": "^0.45.2",
-    "hono": "^4.13.7",
-    "nodemailer": "^10.0.0",
+    "better-auth": "^1.7.26",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.19",
+    "nodemailer": "^10.6.0",
     "postgres": "^3.4.9",
-    "zod": "^4.5.4"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.1",
-    "@types/node": "^24.0.0",
-    "@types/nodemailer": "^8.0.1",
-    "drizzle-kit": "^0.31.10",
-    "vitest": "^5.0.0"
+    "@types/bun": "^1.4.4",
+    "@types/node": "^24.19.4",
+    "@types/nodemailer": "^8.0.2",
+    "drizzle-kit": "^0.31.11",
+    "vitest": "^5.1.1"
   }
 }

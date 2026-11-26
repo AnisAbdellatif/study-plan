@@ -19,22 +19,22 @@ services on localhost. The kit's docs/sandbox.md explains it all.
 3. The hooks your project needs. Rename `X.example` to `X` and make it
    executable (`chmod +x`); each runs on this machine, with:
 
-   | Variable | |
-   |---|---|
+   | Variable                 |                                                                                                                       |
+   | ------------------------ | --------------------------------------------------------------------------------------------------------------------- |
    | `KIT_SANDBOX_SERVER_DIR` | a folder here that is `KIT_SANDBOX_SERVER_PATH` on the "server" (env files your roles' `env-file` options name, etc.) |
-   | `KIT_SANDBOX_WORK` | the sandbox's own folder (git-ignored), for anything to keep between runs |
-   | `KIT_SANDBOX_VERSION` | the version being deployed (`sandbox-N`) |
-   | `KIT_SANDBOX_NAME` | this sandbox's name, for naming your own containers |
-   | `KIT_SANDBOX_REGISTRY` | the sandbox registry's address |
+   | `KIT_SANDBOX_WORK`       | the sandbox's own folder (git-ignored), for anything to keep between runs                                             |
+   | `KIT_SANDBOX_VERSION`    | the version being deployed (`sandbox-N`)                                                                              |
+   | `KIT_SANDBOX_NAME`       | this sandbox's name, for naming your own containers                                                                   |
+   | `KIT_SANDBOX_REGISTRY`   | the sandbox registry's address                                                                                        |
 
-   | Hook | When |
-   |---|---|
-   | `secrets` | before the first deploy: write the secrets the containers read |
-   | `services-up` | before the first deploy, and on each `up`: what Kamal doesn't run (a database, a queue, a proxy in front, fakes of outside services) |
-   | `seed` | after the first deploy |
-   | `urls` | printed by `up` and `status`: where things are |
-   | `services-down` | on `down` |
-   | `reset` | on `reset`: remove your services and their data |
+   | Hook            | When                                                                                                                                 |
+   | --------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+   | `secrets`       | before the first deploy: write the secrets the containers read                                                                       |
+   | `services-up`   | before the first deploy, and on each `up`: what Kamal doesn't run (a database, a queue, a proxy in front, fakes of outside services) |
+   | `seed`          | after the first deploy                                                                                                               |
+   | `urls`          | printed by `up` and `status`: where things are                                                                                       |
+   | `services-down` | on `down`                                                                                                                            |
+   | `reset`         | on `reset`: remove your services and their data                                                                                      |
 
 4. `.kamal/kit.sandbox.env`: the kit's settings for the sandbox
    destination. Drop your own pre-deploy steps that can't work locally

@@ -82,10 +82,10 @@ git switch main && git pull && .kamal/kit/bin/kit deploy -d production
 
 Before anything changes on the server, `kit deploy` checks that the deploy isn't frozen, that the checkout is on the destination's branch, clean and pushed, that CI passed for this exact commit (it waits up to 15 minutes for a run still going), and that the image was built and attested by this repository's CI workflow. Production also asks you to type its name. Kamal then pulls the image and starts the new container, and kamal-proxy moves traffic once `/api/health` answers. The app migrates the database on start, while the old container still serves. Finally the smoke tests check the public URLs through Caddy, and a failure rolls back to the previous version. A gate that refuses says how to go past it once, on purpose (`KIT_SKIP=<step> KIT_SKIP_REASON="…"`).
 
-| Destination | Branch | Kamal config | Secrets on the VPS | Database | Address |
-|---|---|---|---|---|---|
-| `production` | `main` | `config/deploy.yml` + `config/deploy.production.yml` | `/opt/study-plan/app.env`, `postgres.env` | `study-plan-postgres` | study-plan.de |
-| `dev` | `dev` | `config/deploy.yml` + `config/deploy.dev.yml` | `/opt/study-plan-dev/app.env`, `postgres.env` | `study-plan-dev-postgres` | dev.study-plan.de |
+| Destination  | Branch | Kamal config                                         | Secrets on the VPS                            | Database                  | Address           |
+| ------------ | ------ | ---------------------------------------------------- | --------------------------------------------- | ------------------------- | ----------------- |
+| `production` | `main` | `config/deploy.yml` + `config/deploy.production.yml` | `/opt/study-plan/app.env`, `postgres.env`     | `study-plan-postgres`     | study-plan.de     |
+| `dev`        | `dev`  | `config/deploy.yml` + `config/deploy.dev.yml`        | `/opt/study-plan-dev/app.env`, `postgres.env` | `study-plan-dev-postgres` | dev.study-plan.de |
 
 The dev destination has its own database, secrets and superadmin, and never touches production's containers. The kit's settings are in `.kamal/kit.env`; Kamal's run in the kit's image (`KIT_RUNNER=docker`), so the machine that deploys needs only bash, git, Docker and a logged-in `gh`.
 
