@@ -1,5 +1,9 @@
 export const auth = {
   errors: {
+    emailRequired: 'Bitte gib deine E-Mail-Adresse ein.',
+    invalidEmail: 'Das sieht nicht nach einer E-Mail-Adresse aus.',
+    passwordRequired: 'Bitte gib dein Passwort ein.',
+    privacyRequired: 'Bitte bestätige die Datenschutzerklärung, um ein Konto zu erstellen.',
     passwordTooShort: 'Das Passwort muss mindestens {{min}} Zeichen lang sein.',
     userExists:
       'Mit dieser E-Mail-Adresse gibt es schon ein Konto. Melde dich an oder setze dein Passwort zurück.',

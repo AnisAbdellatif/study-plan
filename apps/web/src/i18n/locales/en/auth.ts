@@ -3,6 +3,10 @@ import type { Messages } from '../types.ts'
 
 export const auth = {
   errors: {
+    emailRequired: 'Please enter your email address.',
+    invalidEmail: 'That doesn’t look like an email address.',
+    passwordRequired: 'Please enter your password.',
+    privacyRequired: 'Please confirm the privacy policy to create an account.',
     passwordTooShort: 'Your password needs at least {{min}} characters.',
     userExists: 'There is already an account with this email address. Sign in or reset your password.',
     invalidToken: 'This link is invalid or has expired. Request a new one.',

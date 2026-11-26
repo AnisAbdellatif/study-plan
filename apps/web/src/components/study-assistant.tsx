@@ -7,6 +7,7 @@ import { ApiError, type ChatReply, type ChatStatus, chatApi } from '../lib/api.t
 import { cn } from '../lib/cn.ts'
 import { useAccountSync } from './account-sync.tsx'
 import { Button } from './ui/button.tsx'
+import { ConfirmDialog } from './ui/dialog.tsx'
 import { LoadingText } from './ui/spinner.tsx'
 
 function PlainAnswer({ children }: { children: string }) {
@@ -74,6 +75,16 @@ export function StudyAssistant({
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [confirmNew, setConfirmNew] = useState(false)
+  const focusAfterConsent = useRef(false)
+
+  // The consent notice replaces the question box, so once it is gone, keyboard focus moves to the new box.
+  useEffect(() => {
+    if (consented && focusAfterConsent.current) {
+      focusAfterConsent.current = false
+      document.getElementById(inputId)?.focus()
+    }
+  }, [consented, inputId])
 
   useEffect(() => {
     if (!userId) return
@@ -165,6 +176,7 @@ export function StudyAssistant({
             } catch {
               // Without storage the notice returns on the next visit.
             }
+            focusAfterConsent.current = true
             setConsented(true)
           }}
         >
@@ -237,7 +249,12 @@ export function StudyAssistant({
               : t('assistant.remaining', { count: status.remaining })}
           </span>
           {entries.length > 0 ? (
-            <Button size="sm" variant="ghost" disabled={sending} onClick={() => setEntries([])}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={sending}
+              onClick={() => (entries.length > 2 ? setConfirmNew(true) : setEntries([]))}
+            >
               <RotateCcw aria-hidden className="size-4" />
               {t('assistant.newConversation')}
             </Button>
@@ -311,6 +328,15 @@ export function StudyAssistant({
         <div ref={endRef} aria-hidden className="scroll-mb-48" />
       </div>
 
+      <ConfirmDialog
+        open={confirmNew}
+        onOpenChange={setConfirmNew}
+        title={t('assistant.newConversationTitle')}
+        description={t('assistant.newConversationBody')}
+        confirmLabel={t('assistant.newConversationConfirm')}
+        onConfirm={() => setEntries([])}
+      />
+
       <div
         className={cn(
           'flex flex-col gap-3',
@@ -322,6 +348,10 @@ export function StudyAssistant({
         {error ? (
           <p role="alert" className="text-red-700 dark:text-red-400">
             {error}
+          </p>
+        ) : exhausted ? (
+          <p role="status" className="text-zinc-700 dark:text-zinc-300">
+            {t('assistant.quota', { limit: status.dailyLimit })}
           </p>
         ) : null}
 

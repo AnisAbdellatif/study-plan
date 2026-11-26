@@ -202,7 +202,7 @@ describe('calendar page', () => {
     const user = renderCalendar()
     expect(await screen.findByRole('heading', { level: 1, name: 'Stundenplan-Kalender' })).toBeInTheDocument()
 
-    const input = await screen.findByLabelText('Link zu deinem Stud.IP-Kalender')
+    const input = await screen.findByLabelText('Adresse deines Stud.IP-Kalenders')
     await user.type(input, 'https://evil.example/dispatch.php/ical/index/Ab12')
     await user.click(screen.getByRole('button', { name: 'Verbinden' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Möglich ist: studip.uni-hannover.de')
@@ -210,14 +210,16 @@ describe('calendar page', () => {
     await user.clear(input)
     await user.type(input, 'https://studip.uni-hannover.de/dispatch.php/ical/index/kaputt')
     await user.click(screen.getByRole('button', { name: 'Verbinden' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Der Link gilt nicht mehr.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Die Adresse gilt nicht mehr.')
 
     await user.clear(input)
     await user.type(input, 'https://studip.uni-hannover.de/dispatch.php/ical/index/Ab12Cd34')
     await user.click(screen.getByRole('button', { name: 'Verbinden' }))
 
-    expect(await screen.findByRole('heading', { name: 'Deine Stud.IP-Links (1/4)' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Abo-Link für Stundenplan')).toHaveValue(
+    expect(
+      await screen.findByRole('heading', { name: 'Deine Stud.IP-Verbindungen (1/4)' }),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Abo-Adresse für Stundenplan')).toHaveValue(
       'https://study-plan.de/calendar/f1/AAAAAAAAAAAAAAAAAAAAAA.ics',
     )
     expect(screen.getByRole('link', { name: 'Abonnieren' })).toHaveAttribute(
@@ -256,29 +258,33 @@ describe('calendar page', () => {
   it('adds a second link with a name and its own calendar', async () => {
     mockApi(connected())
     const user = renderCalendar()
-    await user.click(await screen.findByRole('button', { name: 'Link hinzufügen' }))
-    const input = screen.getByLabelText('Link zu deinem Stud.IP-Kalender')
+    await user.click(await screen.findByRole('button', { name: 'Verbindung hinzufügen' }))
+    const input = screen.getByLabelText('Adresse deines Stud.IP-Kalenders')
     await user.type(input, 'https://studip.uni-hannover.de/dispatch.php/ical/index/doppelt')
     await user.click(screen.getByRole('button', { name: 'Verbinden' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Diesen Link hast du schon hinzugefügt.')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Diese Stud.IP-Verbindung hast du schon hinzugefügt.',
+    )
 
     await user.clear(input)
     await user.type(input, 'https://studip.uni-hannover.de/dispatch.php/ical/index/Zw34Xy56')
     await user.type(screen.getByLabelText('Name (optional)'), 'Zweitfach')
     await user.click(screen.getByRole('button', { name: 'Verbinden' }))
-    expect(await screen.findByRole('heading', { name: 'Deine Stud.IP-Links (2/4)' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Abo-Link für Zweitfach')).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: 'Deine Stud.IP-Verbindungen (2/4)' }),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Abo-Adresse für Zweitfach')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /Zweitfach/ })).toBeInTheDocument()
   })
 
   it('manages each link’s subjects in its own tab', async () => {
     const { savedSelections } = mockApi(TWO_LINKS())
     const user = renderCalendar()
-    const tabs = await screen.findByRole('tablist', { name: 'Stud.IP-Links' })
+    const tabs = await screen.findByRole('tablist', { name: 'Stud.IP-Verbindungen' })
     const [first, second] = within(tabs).getAllByRole('tab')
     if (!first || !second) throw new Error('no tabs')
     expect(first).toHaveAttribute('aria-selected', 'true')
-    expect(first).toHaveTextContent('Link 12/2')
+    expect(first).toHaveTextContent('Verbindung 12/2')
     expect(second).toHaveTextContent('Zweitfach2/2')
     expect(screen.getByRole('checkbox', { name: 'Rechnernetze in den Kalendern' })).toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: 'Compilerbau in den Kalendern' })).not.toBeInTheDocument()
@@ -288,7 +294,7 @@ describe('calendar page', () => {
     expect(screen.queryByRole('checkbox', { name: 'Rechnernetze in den Kalendern' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('checkbox', { name: 'Logik in den Kalendern' }))
     expect(second).toHaveTextContent('Zweitfach1/2')
-    expect(first).toHaveTextContent('Link 12/2')
+    expect(first).toHaveTextContent('Verbindung 12/2')
     await waitFor(() => expect(savedSelections.at(-1)?.source).toBe('s2'), { timeout: 2000 })
     expect(savedSelections.at(-1)?.selection.excludedSubjects).toEqual(['Logik'])
     expect(savedSelections.some((saved) => saved.source === 's1')).toBe(false)
@@ -298,24 +304,43 @@ describe('calendar page', () => {
     await user.keyboard('{ArrowLeft}')
     expect(first).toHaveAttribute('aria-selected', 'true')
     expect(first).toHaveFocus()
+
+    // Home and End jump to the first and last tab.
+    await user.keyboard('{End}')
+    expect(second).toHaveAttribute('aria-selected', 'true')
+    await user.keyboard('{Home}')
+    expect(first).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('saves pending changes when leaving the page instead of dropping them', async () => {
+    const { savedSelections } = mockApi(connected())
+    const user = renderCalendar()
+    await user.click(await screen.findByRole('checkbox', { name: 'Datenbanksysteme in den Kalendern' }))
+    expect(savedSelections).toHaveLength(0)
+
+    await user.click(screen.getByRole('link', { name: /Zum Studienplan/ }))
+    await waitFor(() => expect(savedSelections).toHaveLength(1))
+    expect(savedSelections[0]?.selection.excludedSubjects).toEqual(['Datenbanksysteme'])
   })
 
   it('makes calendars that mix links', async () => {
     const { createdFeeds } = mockApi(TWO_LINKS())
     const user = renderCalendar()
     // Each link has a calendar of its own.
-    expect(await screen.findByLabelText('Abo-Link für Zweitfach')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Alle Links in einem Kalender' }))
+    expect(await screen.findByLabelText('Abo-Adresse für Zweitfach')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Alle Verbindungen in einem Kalender' }))
     await waitFor(() =>
-      expect(createdFeeds).toEqual([{ name: 'Alle Links', sources: ['s1', 's2'], subjects: null }]),
+      expect(createdFeeds).toEqual([{ name: 'Alle Verbindungen', sources: ['s1', 's2'], subjects: null }]),
     )
     expect(await screen.findByText('Alle Fächer · 6 Termine')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Alle Links in einem Kalender' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Alle Verbindungen in einem Kalender' }),
+    ).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Kalender hinzufügen' }))
     const dialog = await screen.findByRole('dialog')
     await user.type(within(dialog).getByLabelText('Name'), 'Nur Compilerbau')
-    await user.click(within(dialog).getByRole('checkbox', { name: /Link 1/ }))
+    await user.click(within(dialog).getByRole('checkbox', { name: /Verbindung 1/ }))
     await user.click(within(dialog).getByRole('radio', { name: 'Nur diese Fächer:' }))
     expect(within(dialog).queryByRole('checkbox', { name: /Rechnernetze/ })).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole('checkbox', { name: /Compilerbau/ }))
@@ -332,8 +357,8 @@ describe('calendar page', () => {
   it('offers no further link at the limit', async () => {
     mockApi(connected(['s1', 's2', 's3', 's4'].map((id) => sourceView(id, null))))
     renderCalendar()
-    expect(await screen.findByText('Mehr als 4 Links gehen nicht.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Link hinzufügen' })).not.toBeInTheDocument()
+    expect(await screen.findByText('Mehr als 4 Stud.IP-Verbindungen gehen nicht.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Verbindung hinzufügen' })).not.toBeInTheDocument()
   })
 
   it('lists recent changes', async () => {
@@ -351,7 +376,7 @@ describe('calendar page', () => {
     mockApi(EMPTY)
     renderCalendar()
     expect(await screen.findByRole('heading', { level: 1, name: 'Timetable calendar' })).toBeInTheDocument()
-    expect(await screen.findByLabelText('Link to your Stud.IP calendar')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Address of your Stud.IP calendar')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument()
   })
 })
