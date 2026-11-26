@@ -5,6 +5,15 @@ import remarkGfm from 'remark-gfm'
 // Headings would break into the page outline from inside the chat log, so they render as bold paragraphs.
 const heading = ({ children }: { children?: ReactNode }) => <p className="font-semibold">{children}</p>
 
+function webHost(href: string | undefined): string | null {
+  try {
+    const url = new URL(href ?? '')
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.hostname : null
+  } catch {
+    return null
+  }
+}
+
 const components: Components = {
   h1: heading,
   h2: heading,
@@ -14,20 +23,25 @@ const components: Components = {
   h6: heading,
   ul: ({ children }) => <ul className="list-disc space-y-1 ps-5">{children}</ul>,
   ol: ({ children }) => <ol className="list-decimal space-y-1 ps-5">{children}</ol>,
-  // Unsafe URLs (javascript: and the like) arrive here without an href.
-  a: ({ href, children }) =>
-    href ? (
-      <a
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="font-medium text-indigo-700 underline underline-offset-2 dark:text-indigo-300"
-      >
-        {children}
-      </a>
+  // Answers can be steered by prompt injection, so only http(s) links are links, and the real target is always shown.
+  a: ({ href, children }) => {
+    const host = webHost(href)
+    return host ? (
+      <>
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-indigo-700 underline underline-offset-2 dark:text-indigo-300"
+        >
+          {children}
+        </a>
+        <span className="text-xs text-zinc-600 dark:text-zinc-400"> ({host})</span>
+      </>
     ) : (
       children
-    ),
+    )
+  },
   code: ({ children }) => (
     <code className="rounded bg-zinc-100 px-1 py-0.5 font-mono text-[0.85em] dark:bg-zinc-800">
       {children}

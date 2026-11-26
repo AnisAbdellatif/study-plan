@@ -104,7 +104,7 @@ function LlmProgress({ done }: { done: Record<LlmStep, boolean> }) {
             className={cn(
               'flex size-5 shrink-0 items-center justify-center rounded-full text-[11px]',
               done[step]
-                ? 'bg-emerald-600 text-white'
+                ? 'bg-emerald-700 text-white'
                 : 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300',
             )}
           >

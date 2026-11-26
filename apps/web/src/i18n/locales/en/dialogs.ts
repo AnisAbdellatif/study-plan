@@ -105,6 +105,9 @@ export const dialogs = {
     create: 'Create share link',
     createNew: 'Create new share link',
     revoke: 'Turn off share link',
+    revokeTitle: 'Turn off share link?',
+    revokeBody:
+      'Anyone who has the link will no longer be able to see your plan. You can create a new link at any time.',
   },
   presetDiff: {
     added: 'New modules ({{number}})',

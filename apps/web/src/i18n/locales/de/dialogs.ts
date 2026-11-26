@@ -104,6 +104,9 @@ export const dialogs = {
     create: 'Link erstellen',
     createNew: 'Neuen Link erstellen',
     revoke: 'Link deaktivieren',
+    revokeTitle: 'Link deaktivieren?',
+    revokeBody:
+      'Alle, die den Link haben, können deinen Plan nicht mehr sehen. Du kannst jederzeit einen neuen Link erstellen.',
   },
   presetDiff: {
     added: 'Neue Module ({{number}})',

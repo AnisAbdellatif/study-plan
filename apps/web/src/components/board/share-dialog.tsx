@@ -3,8 +3,9 @@ import { useEffect, useId, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { type CreatedShare, type ShareStatus, shareApi } from '../../lib/api.ts'
 import { formatDateTime, useAccountSync } from '../account-sync.tsx'
+import { useAnnounce } from '../announcer.tsx'
 import { Button } from '../ui/button.tsx'
-import { Dialog } from '../ui/dialog.tsx'
+import { ConfirmDialog, Dialog } from '../ui/dialog.tsx'
 import { LoadingText } from '../ui/spinner.tsx'
 
 const linkClass = 'font-medium text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300'
@@ -18,6 +19,7 @@ export function ShareDialog({
 }) {
   const { t } = useTranslation(['dialogs', 'common'])
   const { sync, user, state } = useAccountSync()
+  const announce = useAnnounce()
   const planId = user && state.kind !== 'loading' ? sync.linkedPlanId() : null
   const inputId = useId()
   const [status, setStatus] = useState<ShareStatus | null>(null)
@@ -25,6 +27,7 @@ export function ShareDialog({
   const [busy, setBusy] = useState<'create' | 'revoke' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [confirmRevoke, setConfirmRevoke] = useState(false)
 
   useEffect(() => {
     if (!open || !planId) return
@@ -71,6 +74,7 @@ export function ShareDialog({
     try {
       await navigator.clipboard.writeText(created.url)
       setCopied(true)
+      announce(t('share.copied'))
     } catch {
       document.getElementById(inputId)?.focus()
     }
@@ -155,7 +159,7 @@ export function ShareDialog({
               variant="danger"
               loading={busy === 'revoke'}
               disabled={busy !== null}
-              onClick={() => void revokeLink()}
+              onClick={() => setConfirmRevoke(true)}
             >
               {t('share.revoke')}
             </Button>
@@ -168,6 +172,15 @@ export function ShareDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title={t('share.title')}>
       {body}
+      <ConfirmDialog
+        open={confirmRevoke}
+        onOpenChange={setConfirmRevoke}
+        title={t('share.revokeTitle')}
+        description={t('share.revokeBody')}
+        confirmLabel={t('share.revoke')}
+        destructive
+        onConfirm={() => void revokeLink()}
+      />
       <div className="mt-5 flex justify-end">
         <Button onClick={() => onOpenChange(false)}>{t('common:actions.close')}</Button>
       </div>
