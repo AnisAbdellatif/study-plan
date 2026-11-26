@@ -218,6 +218,8 @@ export const reminderDelivery = pgTable(
       table.kind,
       table.eventDate,
     ),
+    // The daily purge deletes by date.
+    index('reminder_delivery_event_date_idx').on(table.eventDate),
   ],
 )
 

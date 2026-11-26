@@ -25,8 +25,11 @@ import { type Fetcher, fetchSourceCalendar } from './source.ts'
 const MAX_STORED_CHANGES = 50
 /** An empty calendar where there were dates is only believed after this many fetches in a row. */
 const EMPTY_CONFIRMATIONS = 3
-/** Sources fetched per scheduler run; the rest wait for the next one. */
+/** Sources claimed per query; a run keeps claiming until none are due or MAX_BATCHES is reached. */
 const BATCH_SIZE = 25
+const MAX_BATCHES = 20
+/** Links fetched at once within a run. */
+const CONCURRENCY = 4
 /** A student may fetch again by hand after this long. */
 export const MANUAL_REFRESH_MS = 60_000
 
@@ -143,6 +146,11 @@ export function alertItems(
 }
 
 type SourceRow = typeof calendarSource.$inferSelect
+/** A claimed source without its stored dates, which refreshSource reads under lock when it needs them. */
+export type ClaimedSource = Pick<
+  SourceRow,
+  'id' | 'userId' | 'encryptedUrl' | 'failures' | 'lastFetchedAt' | 'lastSuccessAt'
+> & { hasEvents: boolean }
 
 export type RefreshOutcome = 'updated' | 'failed' | 'skipped'
 
@@ -153,7 +161,7 @@ export type RefreshOutcome = 'updated' | 'failed' | 'skipped'
  */
 export async function refreshSource(
   { db, mailer, config, fetcher }: CalendarDependencies,
-  row: SourceRow,
+  row: ClaimedSource,
   now: Date = new Date(),
 ): Promise<RefreshOutcome> {
   const url = decryptSourceUrl(config.authSecret, row.encryptedUrl)
@@ -172,7 +180,7 @@ export async function refreshSource(
     return 'failed' as const
   }
   if (!result.ok) return fail(result.error)
-  if (result.events.length === 0 && row.events.length > 0 && row.failures + 1 < EMPTY_CONFIRMATIONS) {
+  if (result.events.length === 0 && row.hasEvents && row.failures + 1 < EMPTY_CONFIRMATIONS) {
     return fail('empty')
   }
 
@@ -181,7 +189,7 @@ export async function refreshSource(
   const stored = await db.transaction(async (tx) => {
     const [account] = await tx.select().from(calendar).where(eq(calendar.userId, row.userId)).for('update')
     const [current] = await tx
-      .select({ selection: calendarSource.selection })
+      .select({ selection: calendarSource.selection, events: calendarSource.events })
       .from(calendarSource)
       .where(eq(calendarSource.id, row.id))
       .for('update')
@@ -204,7 +212,7 @@ export async function refreshSource(
     const settings = linkSettings(readDisplay(account.settings), selection)
     // The first fetch of a link has nothing to compare with.
     const changes = row.lastSuccessAt
-      ? diffEvents(row.events, result.events, settings, now).map((change) => ({
+      ? diffEvents(current.events, result.events, settings, now).map((change) => ({
           ...change,
           sourceId: row.id,
         }))
@@ -259,8 +267,19 @@ export async function claimSource(
   id: string,
   minAgeMs: number,
   now: Date = new Date(),
-): Promise<SourceRow | null> {
-  const [row] = await db.select().from(calendarSource).where(eq(calendarSource.id, id))
+): Promise<ClaimedSource | null> {
+  const [row] = await db
+    .select({
+      id: calendarSource.id,
+      userId: calendarSource.userId,
+      encryptedUrl: calendarSource.encryptedUrl,
+      failures: calendarSource.failures,
+      lastFetchedAt: calendarSource.lastFetchedAt,
+      lastSuccessAt: calendarSource.lastSuccessAt,
+      hasEvents: sql<boolean>`jsonb_array_length(${calendarSource.events}) > 0`,
+    })
+    .from(calendarSource)
+    .where(eq(calendarSource.id, id))
   if (!row) return null
   if (row.lastFetchedAt && now.getTime() - row.lastFetchedAt.getTime() < minAgeMs) return null
   const [claimed] = await db
@@ -293,28 +312,29 @@ export async function runCalendarSync(
 ): Promise<CalendarRun> {
   const { db, config } = dependencies
   const refreshMs = config.calendar.refreshMinutes * 60_000
-  const due = await db
-    .select({
-      id: calendarSource.id,
-      failures: calendarSource.failures,
-      lastFetchedAt: calendarSource.lastFetchedAt,
-    })
-    .from(calendarSource)
-    .where(
-      or(
-        isNull(calendarSource.lastFetchedAt),
-        lt(calendarSource.lastFetchedAt, new Date(now.getTime() - refreshMs)),
-      ),
-    )
-    .orderBy(sql`${calendarSource.lastFetchedAt} asc nulls first`, asc(calendarSource.id))
-    .limit(BATCH_SIZE)
+  // Same wait as waitAfter, so links in failure backoff are not picked and cannot crowd out due ones.
+  const dueBefore = sql`${now.toISOString()}::timestamptz - interval '1 millisecond' * (${refreshMs}::bigint * least(1 + ${calendarSource.failures}, 6))`
   const run: CalendarRun = { updated: 0, failed: 0 }
-  for (const candidate of due) {
-    const row = await claimSource(db, candidate.id, waitAfter(candidate.failures, refreshMs), now)
-    if (!row) continue
-    const outcome = await refreshSource(dependencies, row, now)
-    if (outcome === 'updated') run.updated++
-    else if (outcome === 'failed') run.failed++
+  for (let batch = 0; batch < MAX_BATCHES; batch++) {
+    const due = await db
+      .select({ id: calendarSource.id, failures: calendarSource.failures })
+      .from(calendarSource)
+      .where(or(isNull(calendarSource.lastFetchedAt), lt(calendarSource.lastFetchedAt, dueBefore)))
+      .orderBy(sql`${calendarSource.lastFetchedAt} asc nulls first`, asc(calendarSource.id))
+      .limit(BATCH_SIZE)
+    if (due.length === 0) break
+    const queue = [...due]
+    const worker = async () => {
+      for (let candidate = queue.shift(); candidate; candidate = queue.shift()) {
+        const row = await claimSource(db, candidate.id, waitAfter(candidate.failures, refreshMs), now)
+        if (!row) continue
+        const outcome = await refreshSource(dependencies, row, now)
+        if (outcome === 'updated') run.updated++
+        else if (outcome === 'failed') run.failed++
+      }
+    }
+    await Promise.all(Array.from({ length: CONCURRENCY }, worker))
+    if (due.length < BATCH_SIZE) break
   }
   return run
 }
