@@ -14,7 +14,7 @@ import {
   mixedFeedEvents,
   withSubjectColors,
 } from '@study-plan/shared'
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 import { renderCalendar } from '../calendar/ics.ts'
@@ -31,6 +31,7 @@ import {
 import type { Config } from '../config.ts'
 import type { Database } from '../db/connection.ts'
 import { calendar, calendarFeed, calendarSource, user } from '../db/schema.ts'
+import { createRateLimiter } from '../rate-limit.ts'
 import { verifyUnsubscribeToken } from '../reminders.ts'
 import type { AppEnv } from '../types.ts'
 
@@ -60,6 +61,9 @@ const FEED_LABELS = {
 
 type FeedRow = typeof calendarFeed.$inferSelect
 type SourceRow = typeof calendarSource.$inferSelect
+
+/** Raise when the rendered file changes for the same data, so cached feeds are sent again. */
+const FEED_FORMAT = 1
 
 /** Feeds live under the calendar page's path: /calendar/<feed id>/<token>.ics. */
 export const CALENDAR_FEED_PATH = '/calendar'
@@ -136,6 +140,8 @@ async function overview(db: Database, config: Config, userId: string): Promise<C
 export function calendarRoutes(dependencies: CalendarDependencies) {
   const { db, config } = dependencies
   const routes = new Hono<AppEnv>()
+  // Every link check fetches Stud.IP, so a student cannot make the server hammer it.
+  const linkChecks = createRateLimiter({ limit: 10, windowMs: 10 * 60_000 })
 
   const ownSource = async (userId: string, sourceId: string) => {
     if (!z.uuid().safeParse(sourceId).success) return null
@@ -157,7 +163,11 @@ export function calendarRoutes(dependencies: CalendarDependencies) {
 
   /** Whether every id names one of the student's links. */
   const ownSources = async (userId: string, ids: readonly string[]) => {
-    const own = new Set((await sourcesOf(db, userId)).map((source) => source.id))
+    const rows = await db
+      .select({ id: calendarSource.id })
+      .from(calendarSource)
+      .where(eq(calendarSource.userId, userId))
+    const own = new Set(rows.map((source) => source.id))
     return ids.every((id) => own.has(id))
   }
 
@@ -182,6 +192,9 @@ export function calendarRoutes(dependencies: CalendarDependencies) {
         source.id !== except && decryptSourceUrl(config.authSecret, source.encryptedUrl) === parsed.url,
     )
     if (duplicate) return { ok: false, response: c.json({ error: 'duplicate' }, 409) }
+    if (!linkChecks.allow(userId)) {
+      return { ok: false, response: c.json({ error: 'too_many_requests' }, 429) }
+    }
     const fetched = await fetchSourceCalendar(parsed.url, dependencies.fetcher)
     if (!fetched.ok) {
       return { ok: false, response: c.json({ error: 'fetch_failed', reason: fetched.error }, 422) }
@@ -433,18 +446,56 @@ export function calendarFeedRoutes(db: Database, config: Config) {
     const notFound = () => c.text('Not found', 404)
     if (!token || !z.uuid().safeParse(id).success) return notFound()
     const [row] = await db
-      .select({ feed: calendarFeed, account: calendar, locale: user.locale })
+      .select({
+        feed: calendarFeed,
+        account: { userId: calendar.userId, settings: calendar.settings, updatedAt: calendar.updatedAt },
+        locale: user.locale,
+      })
       .from(calendarFeed)
       .innerJoin(calendar, eq(calendarFeed.userId, calendar.userId))
       .innerJoin(user, eq(calendar.userId, user.id))
       .where(eq(calendarFeed.id, id))
     if (!row || !isFeedToken(config.authSecret, row.feed.id, row.feed.tokenVersion, token)) return notFound()
 
+    // The ETag comes from everything the file is made of, so a poll that changes nothing skips loading the dates.
+    const stamps = row.feed.sourceIds.length
+      ? await db
+          .select({ id: calendarSource.id, updatedAt: calendarSource.updatedAt })
+          .from(calendarSource)
+          .where(
+            and(
+              eq(calendarSource.userId, row.account.userId),
+              inArray(calendarSource.id, row.feed.sourceIds),
+            ),
+          )
+          .orderBy(asc(calendarSource.id))
+      : []
+    const etag = `"${createHash('sha256')
+      .update(
+        JSON.stringify([
+          FEED_FORMAT,
+          row.feed.id,
+          row.feed.tokenVersion,
+          row.feed.name,
+          row.feed.sourceIds,
+          row.feed.subjects,
+          row.locale,
+          row.account.updatedAt.getTime(),
+          config.calendar.refreshMinutes,
+          stamps.map((source) => [source.id, source.updatedAt.getTime()]),
+        ]),
+      )
+      .digest('base64url')
+      .slice(0, 27)}"`
+    c.header('ETag', etag)
+    c.header('Cache-Control', 'private, max-age=300')
+    if (c.req.header('if-none-match') === etag) return c.body(null, 304)
+
     const sources = (await sourcesOf(db, row.account.userId)).filter((source) =>
       row.feed.sourceIds.includes(source.id),
     )
     const dates = feedDates(row.feed, sources, readDisplay(row.account.settings))
-    // The stamp follows the stored data, so the same data gives the same file and the ETag below holds.
+    // The stamp follows the stored data, so the same data gives the same file.
     const stamp = new Date(
       Math.max(row.account.updatedAt.getTime(), ...sources.map((source) => source.updatedAt.getTime())),
     )
@@ -475,10 +526,6 @@ export function calendarFeedRoutes(db: Database, config: Config) {
       stamp,
       '-//Study Plan//Calendar feeds//DE',
     )
-    const etag = `"${createHash('sha256').update(body).digest('base64url').slice(0, 27)}"`
-    c.header('ETag', etag)
-    c.header('Cache-Control', 'private, max-age=300')
-    if (c.req.header('if-none-match') === etag) return c.body(null, 304)
     c.header('Content-Type', 'text/calendar; charset=utf-8')
     c.header('Content-Disposition', `inline; filename="${row.feed.id}.ics"`)
     return c.body(body)

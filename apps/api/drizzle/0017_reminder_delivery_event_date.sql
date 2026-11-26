@@ -1,0 +1,1 @@
+CREATE INDEX "reminder_delivery_event_date_idx" ON "reminder_delivery" USING btree ("event_date");

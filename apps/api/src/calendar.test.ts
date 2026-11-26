@@ -5,10 +5,11 @@ import postgres from 'postgres'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
+import { encryptSourceUrl } from './calendar/secrets.ts'
 import { runCalendarSync } from './calendar/sync.ts'
 import { loadConfig } from './config.ts'
 import { type DatabaseConnection, openDatabase } from './db/connection.ts'
-import { calendarSource } from './db/schema.ts'
+import { calendar, calendarSource, user } from './db/schema.ts'
 import { createMemoryMailer } from './mail.ts'
 
 /**
@@ -521,5 +522,68 @@ describe('feed paths', () => {
     )
     expect(feed.status).toBe(404)
     expect(await feed.text()).toBe('Not found')
+  })
+})
+
+describe('link checks and feed caching', () => {
+  it('limits link checks per student and changes the ETag when a link changes', async () => {
+    const cookie = await registerVerifiedUser('limit@example.org')
+    const added = await call('/api/calendar/sources', { method: 'POST', cookie, body: { url: LINK } })
+    expect(added.status).toBe(201)
+    const { sources, feeds } = await json<CalendarOverview>(added)
+    const path = feedPath(feeds[0]?.url ?? '')
+    const etag = (await app.request(path)).headers.get('etag') ?? ''
+    expect((await app.request(path, { headers: { 'if-none-match': etag } })).status).toBe(304)
+
+    const replace = () =>
+      call(`/api/calendar/sources/${sources[0]?.id}`, { method: 'PUT', cookie, body: { url: LINK } })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect((await replace()).status).toBe(200)
+    const changed = await app.request(path, { headers: { 'if-none-match': etag } })
+    expect(changed.status).toBe(200)
+    expect(changed.headers.get('etag')).not.toBe(etag)
+
+    // Ten checks per ten minutes, the POST included.
+    for (let check = 3; check <= 10; check++) expect((await replace()).status).toBe(200)
+    const requested = upstream.requested.length
+    const limited = await replace()
+    expect(limited.status).toBe(429)
+    expect(await limited.json()).toEqual({ error: 'too_many_requests' })
+    expect(upstream.requested.length).toBe(requested)
+  })
+})
+
+describe('calendar sync', () => {
+  it('fetches due links even when more failing links than a batch are waiting out their backoff', async () => {
+    await registerVerifiedUser('backoff@example.org')
+    const [owner] = await connection.db
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.email, 'backoff@example.org'))
+    const userId = owner?.id ?? ''
+    await connection.db.insert(calendar).values({ userId, settings: {} as never })
+    const now = new Date()
+    // Fetched two intervals ago: due without failures, still waiting with them.
+    const fetchedAt = new Date(now.getTime() - 2 * config.calendar.refreshMinutes * 60_000 - 1000)
+    const row = (url: string, failures: number) => ({
+      userId,
+      encryptedUrl: encryptSourceUrl(config.authSecret, url),
+      host: 'studip.uni-hannover.de',
+      status: 'error' as const,
+      failures,
+      lastFetchedAt: fetchedAt,
+      selection: { subjects: {}, hidden: [] } as never,
+    })
+    const failing = Array.from({ length: 30 }, (_, i) => `${LINK}fail${i}`)
+    // Older than the healthy one, so they would come first.
+    await connection.db
+      .insert(calendarSource)
+      .values(failing.map((url) => ({ ...row(url, 3), lastFetchedAt: new Date(fetchedAt.getTime() - 1000) })))
+    const healthy = `${LINK}healthy`
+    await connection.db.insert(calendarSource).values(row(healthy, 0))
+    upstream.requested = []
+    const run = await runCalendarSync({ db: connection.db, mailer, config, fetcher }, now)
+    expect(upstream.requested).toEqual([healthy])
+    expect(run).toEqual({ updated: 1, failed: 0 })
   })
 })
