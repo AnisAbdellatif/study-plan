@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import {
   createGuestDocument,
@@ -12,7 +13,7 @@ import {
 } from '@study-plan/shared'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createApp } from './app.ts'
+import { createApp, loggedPath } from './app.ts'
 import { createAuth } from './auth.ts'
 import { chatSettings, updateChatSettings } from './chat/settings.ts'
 import { chatUsageReport } from './chat/usage.ts'
@@ -132,7 +133,8 @@ async function registerVerifiedUser(email: string): Promise<string> {
   expect((await signUp(email)).status).toBe(200)
   const link = linkIn(lastMailTo(email).text)
   const verified = await call(`${link.pathname}${link.search}`)
-  const cookie = sessionCookie(verified)
+  expect(sessionCookie(verified)).toBe('')
+  const cookie = sessionCookie(await signIn(email))
   expect(cookie).toContain('session_token')
   return cookie
 }
@@ -169,8 +171,9 @@ describe('accounts', () => {
     expect(mail.subject).toBe('Bitte bestätige deine E-Mail-Adresse')
     const link = linkIn(mail.text)
     expect(link.origin).toBe(config.publicOrigin)
+    // The link confirms the address but signs nobody in: a forged link must not switch the browser's account.
     const verified = await call(`${link.pathname}${link.search}`)
-    expect(sessionCookie(verified)).toContain('session_token')
+    expect(sessionCookie(verified)).toBe('')
 
     const signIn = await call('/api/auth/sign-in/email', {
       method: 'POST',
@@ -178,6 +181,51 @@ describe('accounts', () => {
     })
     expect(signIn.status).toBe(200)
     expect(sessionCookie(signIn)).toContain('session_token')
+  })
+
+  it('gives an address pre-registered by someone else to its owner only through a password reset', async () => {
+    const email = 'vorab@example.org'
+    const attackerPassword = 'passwort-des-angreifers'
+    expect(
+      (
+        await call('/api/auth/sign-up/email', {
+          method: 'POST',
+          body: { email, password: attackerPassword, name: 'vorab' },
+        })
+      ).status,
+    ).toBe(200)
+    // The owner signs up later; better-auth keeps the first, unverified user and its password.
+    expect((await signUp(email)).status).toBe(200)
+
+    // The owner opens the mailed link: confirmed, but no session in the account someone else set up.
+    const link = linkIn(lastMailTo(email).text)
+    expect(sessionCookie(await call(`${link.pathname}${link.search}`))).toBe('')
+
+    // The only way in for the owner is a reset, which replaces whatever password was set before.
+    await call('/api/auth/request-password-reset', {
+      method: 'POST',
+      body: { email, redirectTo: '/reset-password' },
+    })
+    const token = linkIn(lastMailTo(email).text).pathname.split('/').at(-1)
+    const ownerPassword = 'passwort-der-eigentuemerin'
+    expect(
+      (
+        await call('/api/auth/reset-password', {
+          method: 'POST',
+          body: { token, newPassword: ownerPassword },
+        })
+      ).status,
+    ).toBe(200)
+    expect((await signIn(email, PASSWORD)).status).toBe(401)
+    expect((await signIn(email, attackerPassword)).status).toBe(401)
+    expect((await signIn(email, ownerPassword)).status).toBe(200)
+  })
+
+  it('logs paths that carry a secret token without the token', () => {
+    expect(loggedPath('/api/auth/reset-password/abc123')).toBe('/api/auth/reset-password/[token]')
+    expect(loggedPath('/api/share/abc123')).toBe('/api/share/[token]')
+    expect(loggedPath('/calendar/abc123.ics')).toBe('[calendar feed]')
+    expect(loggedPath('/api/plans')).toBe('/api/plans')
   })
 
   it('stores passwords as scrypt hashes', async () => {
@@ -1074,6 +1122,49 @@ describe('reminders', () => {
     expect(failed.failures).toBe(1)
     await runReminders({ db: connection.db, mailer, config }, now)
     expect(remindersFor(other)).toHaveLength(1)
+  })
+
+  it('keeps mailing other students when one stored plan cannot be processed', async () => {
+    const poisoned = 'erinnerung-kaputt@example.org'
+    const poisonedCookie = await registerVerifiedUser(poisoned)
+    await call('/api/plans', {
+      method: 'POST',
+      cookie: poisonedCookie,
+      body: { document: reminderDocument() },
+    })
+    await call('/api/account/notifications', {
+      method: 'PUT',
+      cookie: poisonedCookie,
+      body: { examReminders: true },
+    })
+    const [owner] = await connection.db
+      .select({ id: userTable.id })
+      .from(userTable)
+      .where(eq(userTable.email, poisoned))
+    // Saved before module codes had a length limit: too long for the reminder_delivery index.
+    const document = JSON.parse(
+      JSON.stringify(reminderDocument()).replaceAll('"INF-101"', `"${randomBytes(4000).toString('hex')}"`),
+    )
+    await connection.db
+      .update(planTable)
+      .set({ document })
+      .where(eq(planTable.userId, owner?.id ?? ''))
+
+    const healthy = 'erinnerung-gesund@example.org'
+    const healthyCookie = await registerVerifiedUser(healthy)
+    await call('/api/plans', {
+      method: 'POST',
+      cookie: healthyCookie,
+      body: { document: reminderDocument() },
+    })
+    await call('/api/account/notifications', {
+      method: 'PUT',
+      cookie: healthyCookie,
+      body: { examReminders: true },
+    })
+
+    await runReminders({ db: connection.db, mailer, config }, new Date('2027-02-06T08:00:00Z'))
+    expect(remindersFor(healthy)).toHaveLength(1)
   })
 
   it('lists reminder settings and sent reminders in the account export', async () => {

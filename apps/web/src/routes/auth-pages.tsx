@@ -13,7 +13,7 @@ import { notificationApi, type PlanOverview, type PlanSummary, planApi } from '.
 import { appGradeKeyring } from '../lib/app-grade-keyring.ts'
 import { authClient } from '../lib/auth-client.ts'
 import { downloadFile } from '../lib/files.ts'
-import { useGuestState } from '../store/guest-store.ts'
+import { useGuestState, useGuestStore } from '../store/guest-store.ts'
 
 const inputClass =
   'mt-1 h-10 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
@@ -22,7 +22,7 @@ const cardClass =
 const linkClass = 'font-medium text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300'
 
 export const MIN_PASSWORD_LENGTH = 10
-const VERIFIED_CALLBACK = '/account?verified=1'
+const VERIFIED_CALLBACK = '/sign-in?verified=1'
 
 interface AuthError {
   status?: number
@@ -151,6 +151,7 @@ function Alert({ children, tone = 'danger' }: { children: ReactNode; tone?: 'dan
 export function SignInPage() {
   const { t } = useTranslation('auth')
   const navigate = useNavigate()
+  const search = useSearch({ strict: false }) as { verified?: unknown }
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [pending, setPending] = useState(false)
@@ -186,6 +187,7 @@ export function SignInPage() {
   return (
     <AuthLayout title={t('signIn.title')} intro={t('signIn.intro')}>
       <form onSubmit={submit} noValidate className={cardClass}>
+        {search.verified && !error ? <Alert tone="success">{t('signIn.verified')}</Alert> : null}
         {error ? <Alert>{describeAuthError(error)}</Alert> : null}
         {error?.status === 403 ? (
           resent ? (
@@ -258,9 +260,6 @@ export function SignUpPage() {
       callbackURL: VERIFIED_CALLBACK,
       locale: currentLocale(),
     })
-    // The verification link signs in without a password; a key made now saves asking for it on this device.
-    const accountId = result.data?.user?.id
-    if (accountId) void appGradeKeyring.remember(password, accountId)
     setPending(false)
     if (result.error) setError(result.error)
     else setSentTo(email)
@@ -773,8 +772,8 @@ export function UnsubscribePage() {
 export function AccountPage() {
   const { t } = useTranslation(['auth', 'common'])
   const navigate = useNavigate()
-  const search = useSearch({ strict: false }) as { verified?: unknown }
   const { sync, state, user, sessionPending } = useAccountSync()
+  const store = useGuestStore()
   const { plan } = useGuestState()
   const [password, setPassword] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -835,6 +834,7 @@ export function AccountPage() {
       return
     }
     sync.stop()
+    store.replacePlan(null)
     void appGradeKeyring.forget(user.id)
     void navigate({ to: '/' })
   }
@@ -846,8 +846,6 @@ export function AccountPage() {
         plan ? { to: '/', label: t('account.backToPlan') } : { to: '/start', label: t('account.backHome') }
       }
     >
-      {search.verified ? <Alert tone="success">{t('account.verified')}</Alert> : null}
-
       <section className={cardClass} aria-labelledby="konto-plan">
         <h2 id="konto-plan" className="font-semibold">
           {t('account.plan.title')}

@@ -52,7 +52,9 @@ export function createAuth({ config, db, mailer }: AuthDependencies) {
     },
     emailVerification: {
       sendOnSignUp: true,
-      autoSignInAfterVerification: true,
+      // No session from the link: a forged link would sign the victim into the sender's account, and an address
+      // pre-registered by someone else stays locked until its owner resets the password.
+      autoSignInAfterVerification: false,
       expiresIn: HOUR,
       sendVerificationEmail: async ({ user: recipient, url }) => {
         await mailer.send(verificationMail(recipient.email, url, mailLocale(recipient)))

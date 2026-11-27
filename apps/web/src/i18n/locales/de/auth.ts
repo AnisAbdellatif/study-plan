@@ -21,6 +21,7 @@ export const auth = {
     password: 'Passwort',
   },
   signIn: {
+    verified: 'Deine E-Mail-Adresse ist bestätigt. Melde dich mit deinem Passwort an.',
     title: 'Anmelden',
     intro:
       'Mit einem Konto ist dein Plan auf allen deinen Geräten verfügbar und nicht nur in diesem Browser.',
@@ -96,7 +97,6 @@ export const auth = {
   account: {
     loadingTitle: 'Konto',
     title: 'Dein Konto',
-    verified: 'Deine E-Mail-Adresse ist bestätigt. Willkommen!',
     adminLink: 'Verwaltung',
     backToPlan: 'Zurück zu deinem Plan',
     backHome: 'Zur Startseite',

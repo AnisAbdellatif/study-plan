@@ -217,9 +217,19 @@ export function AccountSyncProvider({ children }: { children: ReactNode }) {
     // A failed session request (API restarting, offline) says nothing about being signed out.
     // Stopping here would unlink the browser plan from the account and ask again which plan to keep.
     if (session.isPending || sessionFailed) return
-    if (userId) void sync.start(userId)
-    else sync.stop()
-  }, [sync, userId, session.isPending, sessionFailed])
+    if (userId) {
+      void sync.start(userId)
+      return
+    }
+    // The session ended without the sign-out button (expired, revoked, signed out elsewhere): an account's plan
+    // and grade key must not stay in this browser. A guest plan that was never linked stays.
+    const linkedUser = sync.linkedUserId()
+    sync.stop()
+    if (linkedUser) {
+      store.replacePlan(null)
+      void appGradeKeyring.forget(linkedUser)
+    }
+  }, [sync, store, userId, session.isPending, sessionFailed])
 
   const value = useMemo(
     () => ({ sync, state, user, sessionPending: session.isPending }),

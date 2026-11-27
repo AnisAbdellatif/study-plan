@@ -100,8 +100,12 @@ async function registerVerifiedUser(email: string): Promise<string> {
   expect(signUp.status).toBe(200)
   const mail = mailer.sent.filter((sent) => sent.to === email).at(-1)
   const link = new URL(/https?:\/\/\S+/.exec(mail?.text ?? '')?.[0] ?? '')
-  const verified = await call(`${link.pathname}${link.search}`)
-  return verified.headers
+  await call(`${link.pathname}${link.search}`)
+  const signIn = await call('/api/auth/sign-in/email', {
+    method: 'POST',
+    body: { email, password: PASSWORD },
+  })
+  return signIn.headers
     .getSetCookie()
     .map((cookie) => cookie.split(';')[0] ?? '')
     .filter((cookie) => cookie.includes('session_token') && !cookie.endsWith('='))

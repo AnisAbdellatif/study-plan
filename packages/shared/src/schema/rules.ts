@@ -184,12 +184,12 @@ export const DEFAULT_ALLOWED_GRADES = [1.0, 1.3, 1.7, 2.0, 2.3, 2.7, 3.0, 3.3, 3
 export const gradeRulesSchema = z
   .object({
     /** Every grade a module can end up with, including composite module grades like 1.2. */
-    allowedValues: z.array(gradeValueSchema).min(2),
+    allowedValues: z.array(gradeValueSchema).min(2).max(100),
     /**
      * The grade steps of a single exam. When set, grade pickers show these first and the remaining
      * allowed values as composite module grades.
      */
-    standardGrades: z.array(gradeValueSchema).optional(),
+    standardGrades: z.array(gradeValueSchema).max(100).optional(),
     passThreshold: gradeValueSchema,
     /** Which passing attempt counts when a module has several (Notenverbesserung). */
     attemptSelection: z.enum(['best', 'latest']),
@@ -197,10 +197,11 @@ export const gradeRulesSchema = z
     aggregation: aggregationNodeSchema,
   })
   .superRefine((rules, ctx) => {
-    if (new Set(rules.allowedValues).size !== rules.allowedValues.length) {
+    const allowed = new Set(rules.allowedValues)
+    if (allowed.size !== rules.allowedValues.length) {
       ctx.addIssue({ code: 'custom', path: ['allowedValues'], message: 'Allowed values must be unique' })
     }
-    if (!rules.allowedValues.includes(rules.passThreshold)) {
+    if (!allowed.has(rules.passThreshold)) {
       ctx.addIssue({
         code: 'custom',
         path: ['passThreshold'],
@@ -208,7 +209,7 @@ export const gradeRulesSchema = z
       })
     }
     for (const grade of rules.standardGrades ?? []) {
-      if (!rules.allowedValues.includes(grade)) {
+      if (!allowed.has(grade)) {
         ctx.addIssue({
           code: 'custom',
           path: ['standardGrades'],

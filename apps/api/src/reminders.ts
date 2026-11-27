@@ -97,32 +97,33 @@ export async function runReminders(
   const run: ReminderRun = { mailsSent: 0, failures: 0 }
   for (const [userId, { email, locale, plans }] of byUser) {
     const claimed: string[] = []
-    const items = new Map<string, ReminderItem>()
-    for (const row of plans) {
-      const parsed = parseGuestDocument(row.document)
-      if (!parsed.success) continue
-      // Grades are encrypted, so a graded module counts as passed by its recorded result.
-      const passed = (module: PlanModule) => module.attempts.some((attempt) => attempt.result === 'passed')
-      for (const event of dueReminders(parsed.document.plan, today, undefined, passed)) {
-        const [claim] = await db
-          .insert(reminderDelivery)
-          .values({ planId: row.planId, moduleCode: event.code, kind: event.kind, eventDate: event.date })
-          .onConflictDoNothing()
-          .returning({ id: reminderDelivery.id })
-        if (!claim) continue
-        claimed.push(claim.id)
-        // The same module in two plans is mentioned once.
-        items.set(`${event.kind}|${event.moduleName}|${event.date}`, {
-          kind: event.kind,
-          moduleName: event.moduleName,
-          date: event.date,
-        })
-      }
-    }
-    if (items.size === 0) continue
-
-    const token = encodeURIComponent(unsubscribeToken(config.authSecret, userId))
+    // One student's plan that cannot be claimed or mailed must not stop the reminders of everyone after them.
     try {
+      const items = new Map<string, ReminderItem>()
+      for (const row of plans) {
+        const parsed = parseGuestDocument(row.document)
+        if (!parsed.success) continue
+        // Grades are encrypted, so a graded module counts as passed by its recorded result.
+        const passed = (module: PlanModule) => module.attempts.some((attempt) => attempt.result === 'passed')
+        for (const event of dueReminders(parsed.document.plan, today, undefined, passed)) {
+          const [claim] = await db
+            .insert(reminderDelivery)
+            .values({ planId: row.planId, moduleCode: event.code, kind: event.kind, eventDate: event.date })
+            .onConflictDoNothing()
+            .returning({ id: reminderDelivery.id })
+          if (!claim) continue
+          claimed.push(claim.id)
+          // The same module in two plans is mentioned once.
+          items.set(`${event.kind}|${event.moduleName}|${event.date}`, {
+            kind: event.kind,
+            moduleName: event.moduleName,
+            date: event.date,
+          })
+        }
+      }
+      if (items.size === 0) continue
+
+      const token = encodeURIComponent(unsubscribeToken(config.authSecret, userId))
       await mailer.send(
         reminderMail(
           email,
@@ -138,8 +139,8 @@ export async function runReminders(
       run.mailsSent++
     } catch (error) {
       run.failures++
-      await db.delete(reminderDelivery).where(inArray(reminderDelivery.id, claimed))
-      console.error('[reminders] sending failed, will retry on the next run', error)
+      if (claimed.length > 0) await db.delete(reminderDelivery).where(inArray(reminderDelivery.id, claimed))
+      console.error('[reminders] student skipped, will retry on the next run', error)
     }
   }
   return run

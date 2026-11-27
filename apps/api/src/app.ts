@@ -38,20 +38,24 @@ export interface AppDependencies {
   calendarFetcher?: Fetcher
 }
 
+/** Feed, password-reset and share paths carry a secret token, so the request log shows them without it. */
+export function loggedPath(path: string): string {
+  if (path.startsWith(`${CALENDAR_FEED_PATH}/`) && path.endsWith('.ics')) return '[calendar feed]'
+  if (path.startsWith('/api/auth/reset-password/')) return '/api/auth/reset-password/[token]'
+  if (path.startsWith('/api/share/')) return '/api/share/[token]'
+  return path
+}
+
 export function createApp({ config, db, auth, mailer, llm, staticFiles, calendarFetcher }: AppDependencies) {
   const app = new Hono<AppEnv>()
-  const isFeedRequest = (c: Context) =>
-    c.req.path.startsWith(`${CALENDAR_FEED_PATH}/`) && c.req.path.endsWith('.ics')
 
   if (config.env !== 'test') {
     app.use('*', async (c, next) => {
       const started = performance.now()
       await next()
-      // Method, path and status only: no IP addresses, query strings or bodies in the logs. Feed paths carry
-      // their secret token, so feeds are logged without it.
-      const path = isFeedRequest(c) ? '[calendar feed]' : c.req.path
+      // Method, path and status only: no IP addresses, query strings or bodies in the logs.
       console.info(
-        `[api] ${c.req.method} ${path} ${c.res.status} ${Math.round(performance.now() - started)}ms`,
+        `[api] ${c.req.method} ${loggedPath(c.req.path)} ${c.res.status} ${Math.round(performance.now() - started)}ms`,
       )
     })
   }
