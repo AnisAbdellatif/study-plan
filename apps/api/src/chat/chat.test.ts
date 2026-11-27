@@ -10,7 +10,7 @@ import {
 import { describe, expect, it } from 'vitest'
 import { createScriptedLlm } from '../llm/scripted.ts'
 import { programmeForChat } from './programme.ts'
-import { runChat } from './run-chat.ts'
+import { runChat, systemPrompt } from './run-chat.ts'
 import { CHAT_TOOLS, executeTool } from './tools.ts'
 
 const preset = presetSchema.parse(
@@ -183,5 +183,13 @@ describe('runChat', () => {
     await expect(
       runChat({ llm: silent, programme, history: [{ role: 'user', content: 'Hilfe' }], locale: 'de' }),
     ).rejects.toMatchObject({ kind: 'invalid_response', message: expect.stringContaining('length') })
+  })
+})
+
+describe('systemPrompt', () => {
+  it('keeps the assistant on topic but lets it enrich subject explanations', () => {
+    const prompt = systemPrompt(programmeForChat(privatePlan().plan), 'en')
+    expect(prompt).toContain('only help with this degree programme')
+    expect(prompt).toContain('Beyond the module description')
   })
 })
