@@ -83,7 +83,7 @@ export const prerequisiteSchema = z.union([
 export type Prerequisite = z.infer<typeof prerequisiteSchema>
 
 export const presetModuleSchema = z.object({
-  code: z.string().min(1),
+  code: z.string().min(1).max(100),
   /** Kept verbatim from the Modulhandbuch. */
   name: z.string().min(1),
   credits: creditValueSchema,

@@ -2,12 +2,12 @@ import type { CalendarSourceView } from '@study-plan/shared'
 import type { TFunction } from 'i18next'
 import { cn } from '../../lib/cn.ts'
 
-/** One accent per link, by position, so a link looks the same in its tab, its card and every feed it feeds. */
+/** One accent per link, by position (white text stays above 4.5:1 in both themes), so a link looks the same in its tab, its card and every feed it feeds. */
 const ACCENTS = [
-  'bg-indigo-600 text-white dark:bg-indigo-500',
-  'bg-teal-600 text-white dark:bg-teal-500',
+  'bg-indigo-600 text-white',
+  'bg-teal-700 text-white',
   'bg-amber-500 text-zinc-950 dark:bg-amber-400',
-  'bg-rose-600 text-white dark:bg-rose-500',
+  'bg-rose-600 text-white',
 ] as const
 
 export function linkName(

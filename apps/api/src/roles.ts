@@ -14,9 +14,6 @@ export type AdminRole = Exclude<Role, 'user'>
 export const isAdminRole = (role: string | undefined): role is AdminRole =>
   role === 'admin' || role === 'superadmin'
 
-/** Better Auth's issuer for e-mail and password accounts, `createLocalAccountIssuer('credential')`. */
-export const CREDENTIAL_ISSUER = 'local:credential'
-
 export interface PasswordAccountInput {
   email: string
   name: string
@@ -39,7 +36,6 @@ export async function createPasswordAccount(db: Database, auth: Auth, input: Pas
       userId: created.id,
       providerId: 'credential',
       accountId: created.id,
-      issuer: CREDENTIAL_ISSUER,
       password: await context.password.hash(input.password),
     })
     await db.update(user).set({ role: input.role }).where(eq(user.id, created.id))

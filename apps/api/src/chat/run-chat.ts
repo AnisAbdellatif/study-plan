@@ -19,6 +19,8 @@ const MAX_TOOL_ROUNDS = 4
 const MAX_REFERENCES = 8
 /** Room for the answer, and for models that think before answering. */
 const MAX_OUTPUT_TOKENS = 2000
+/** Whole-question budget, below the proxy's response timeout (config/deploy.yml), since answers aren't streamed. */
+const DEADLINE_MS = 100_000
 
 const ANSWER_NOW = {
   de: 'Bitte beantworte meine Frage jetzt mit den Informationen, die du nachgeschlagen hast.',
@@ -51,6 +53,7 @@ export async function runChat({
   history,
   locale,
   signal,
+  deadlineMs = DEADLINE_MS,
 }: {
   llm: LlmClient
   /** The model an admin chose; without it the client's configured model answers. */
@@ -59,7 +62,11 @@ export async function runChat({
   history: readonly ChatTurn[]
   locale: 'de' | 'en'
   signal?: AbortSignal
+  deadlineMs?: number
 }): Promise<ChatAnswer> {
+  // Each call keeps its own timeout too, so the effective per-call limit is the smaller of it and the time left.
+  const deadline = AbortSignal.timeout(deadlineMs)
+  const callSignal = signal ? AbortSignal.any([signal, deadline]) : deadline
   const messages: LlmMessage[] = [{ role: 'system', content: systemPrompt(programme, locale) }, ...history]
   const usage: LlmUsage = { promptTokens: 0, completionTokens: 0, cost: null }
   const references: string[] = []
@@ -79,7 +86,7 @@ export async function runChat({
       ...(lastRound ? {} : { tools: CHAT_TOOLS }),
       maxTokens: MAX_OUTPUT_TOKENS,
       temperature: 0.2,
-      signal,
+      signal: callSignal,
     })
     addUsage(response.usage)
     finishReason = response.finishReason
@@ -103,7 +110,7 @@ export async function runChat({
       messages: [...messages, { role: 'user', content: ANSWER_NOW[locale] }],
       maxTokens: MAX_OUTPUT_TOKENS,
       temperature: 0.2,
-      signal,
+      signal: callSignal,
     })
     addUsage(response.usage)
     finishReason = response.finishReason

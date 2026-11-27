@@ -155,6 +155,11 @@ export class PlanSync {
     this.#set({ kind: 'signed_out' })
   }
 
+  /** The account the browser plan is linked to, if any; it outlives the session in storage. */
+  linkedUserId(): string | null {
+    return this.#readLink()?.userId ?? null
+  }
+
   /** Saves the browser plan as the account's plan. */
   async uploadLocal(): Promise<void> {
     const userId = this.#userId

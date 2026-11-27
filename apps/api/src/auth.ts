@@ -52,7 +52,9 @@ export function createAuth({ config, db, mailer }: AuthDependencies) {
     },
     emailVerification: {
       sendOnSignUp: true,
-      autoSignInAfterVerification: true,
+      // No session from the link: a forged link would sign the victim into the sender's account, and an address
+      // pre-registered by someone else stays locked until its owner resets the password.
+      autoSignInAfterVerification: false,
       expiresIn: HOUR,
       sendVerificationEmail: async ({ user: recipient, url }) => {
         await mailer.send(verificationMail(recipient.email, url, mailLocale(recipient)))
@@ -84,6 +86,9 @@ export function createAuth({ config, db, mailer }: AuthDependencies) {
       updateAge: DAY,
       // Deleting the account needs a sign-in within the last 10 minutes or the password.
       freshAge: 10 * 60,
+      // Saves a session lookup per request; a revoked session stays usable for up to 5 minutes. Roles are always
+      // read from the database (routes/admin.ts), never from this cache.
+      cookieCache: { enabled: true, maxAge: 5 * 60 },
     },
     rateLimit: {
       enabled: config.env !== 'test',

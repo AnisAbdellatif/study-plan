@@ -1,5 +1,5 @@
 import type { FormEvent, ReactNode } from 'react'
-import { createContext, useContext, useEffect, useId, useState, useSyncExternalStore } from 'react'
+import { createContext, useContext, useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import i18n, { currentIntlLocale } from '../i18n/index.ts'
 import { planApi } from '../lib/api.ts'
@@ -206,7 +206,10 @@ export function AccountSyncProvider({ children }: { children: ReactNode }) {
   )
   const state = useSyncExternalStore(sync.subscribe, sync.getState, sync.getState)
   const sessionUser = session.data?.user
-  const user = sessionUser ? { id: sessionUser.id, email: sessionUser.email, role: sessionUser.role } : null
+  const user = useMemo(
+    () => (sessionUser ? { id: sessionUser.id, email: sessionUser.email, role: sessionUser.role } : null),
+    [sessionUser],
+  )
   const userId = user?.id ?? null
 
   const sessionFailed = session.error !== null
@@ -214,12 +217,27 @@ export function AccountSyncProvider({ children }: { children: ReactNode }) {
     // A failed session request (API restarting, offline) says nothing about being signed out.
     // Stopping here would unlink the browser plan from the account and ask again which plan to keep.
     if (session.isPending || sessionFailed) return
-    if (userId) void sync.start(userId)
-    else sync.stop()
-  }, [sync, userId, session.isPending, sessionFailed])
+    if (userId) {
+      void sync.start(userId)
+      return
+    }
+    // The session ended without the sign-out button (expired, revoked, signed out elsewhere): an account's plan
+    // and grade key must not stay in this browser. A guest plan that was never linked stays.
+    const linkedUser = sync.linkedUserId()
+    sync.stop()
+    if (linkedUser) {
+      store.replacePlan(null)
+      void appGradeKeyring.forget(linkedUser)
+    }
+  }, [sync, store, userId, session.isPending, sessionFailed])
+
+  const value = useMemo(
+    () => ({ sync, state, user, sessionPending: session.isPending }),
+    [sync, state, user, session.isPending],
+  )
 
   return (
-    <AccountSyncContext.Provider value={{ sync, state, user, sessionPending: session.isPending }}>
+    <AccountSyncContext.Provider value={value}>
       {children}
       <ChoosePlanDialog sync={sync} state={state} />
       <GradesDialog sync={sync} state={state} user={user} />

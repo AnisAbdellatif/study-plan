@@ -53,6 +53,7 @@ export const PlaceholderCard = memo(function PlaceholderCard({
     // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard users choose with the button on the card
     <li
       ref={ref}
+      data-card={id}
       data-testid="placeholder-card"
       onClick={(event) => {
         if ((event.target as HTMLElement).closest('button, a, input, [role="menu"], [role="menuitem"]'))

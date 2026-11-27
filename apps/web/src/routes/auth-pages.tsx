@@ -13,7 +13,7 @@ import { notificationApi, type PlanOverview, type PlanSummary, planApi } from '.
 import { appGradeKeyring } from '../lib/app-grade-keyring.ts'
 import { authClient } from '../lib/auth-client.ts'
 import { downloadFile } from '../lib/files.ts'
-import { useGuestState } from '../store/guest-store.ts'
+import { useGuestState, useGuestStore } from '../store/guest-store.ts'
 
 const inputClass =
   'mt-1 h-10 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
@@ -22,14 +22,43 @@ const cardClass =
 const linkClass = 'font-medium text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300'
 
 export const MIN_PASSWORD_LENGTH = 10
-const VERIFIED_CALLBACK = '/account?verified=1'
+const VERIFIED_CALLBACK = '/sign-in?verified=1'
 
 interface AuthError {
   status?: number
   code?: string
 }
 
+const EMAIL_PATTERN = /^\S+@\S+$/
+
+/** Forms skip the browser's own checks (noValidate), which speak the browser's language, and check here instead. */
+function validateCredentials(email: string | null, password: string | null, minLength = 0): AuthError | null {
+  if (email !== null) {
+    if (!email.trim()) return { code: 'EMAIL_REQUIRED' }
+    if (!EMAIL_PATTERN.test(email.trim())) return { code: 'INVALID_EMAIL' }
+  }
+  if (password !== null) {
+    if (!password) return { code: 'PASSWORD_REQUIRED' }
+    if (password.length < minLength) return { code: 'PASSWORD_TOO_SHORT' }
+  }
+  return null
+}
+
+const emailInvalid = (error: AuthError | null) =>
+  !!error &&
+  (error.code === 'EMAIL_REQUIRED' ||
+    error.code === 'INVALID_EMAIL' ||
+    !!error.code?.startsWith('USER_ALREADY_EXISTS') ||
+    error.status === 401)
+const passwordInvalid = (error: AuthError | null) =>
+  !!error &&
+  (error.code === 'PASSWORD_REQUIRED' || error.code === 'PASSWORD_TOO_SHORT' || error.status === 401)
+
 export function describeAuthError(error: AuthError): string {
+  if (error.code === 'EMAIL_REQUIRED') return i18n.t('auth:errors.emailRequired')
+  if (error.code === 'INVALID_EMAIL') return i18n.t('auth:errors.invalidEmail')
+  if (error.code === 'PASSWORD_REQUIRED') return i18n.t('auth:errors.passwordRequired')
+  if (error.code === 'PRIVACY_REQUIRED') return i18n.t('auth:errors.privacyRequired')
   if (error.code === 'PASSWORD_TOO_SHORT')
     return i18n.t('auth:errors.passwordTooShort', { min: MIN_PASSWORD_LENGTH })
   if (error.code?.startsWith('USER_ALREADY_EXISTS')) return i18n.t('auth:errors.userExists')
@@ -88,13 +117,18 @@ function Field({
   ...input
 }: { label: string; hint?: string } & Omit<React.ComponentProps<'input'>, 'id' | 'className'>) {
   const id = useId()
+  const hintId = `${id}-hint`
   return (
     <div>
       <label htmlFor={id} className="block text-sm font-medium">
         {label}
       </label>
-      <input id={id} className={inputClass} {...input} />
-      {hint ? <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">{hint}</p> : null}
+      <input id={id} className={inputClass} aria-describedby={hint ? hintId : undefined} {...input} />
+      {hint ? (
+        <p id={hintId} className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
+          {hint}
+        </p>
+      ) : null}
     </div>
   )
 }
@@ -117,6 +151,7 @@ function Alert({ children, tone = 'danger' }: { children: ReactNode; tone?: 'dan
 export function SignInPage() {
   const { t } = useTranslation('auth')
   const navigate = useNavigate()
+  const search = useSearch({ strict: false }) as { verified?: unknown }
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [pending, setPending] = useState(false)
@@ -126,6 +161,8 @@ export function SignInPage() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    const invalid = validateCredentials(email, password)
+    if (invalid) return setError(invalid)
     setPending(true)
     setError(null)
     const result = await authClient.signIn.email({ email, password })
@@ -149,7 +186,8 @@ export function SignInPage() {
 
   return (
     <AuthLayout title={t('signIn.title')} intro={t('signIn.intro')}>
-      <form onSubmit={submit} className={cardClass}>
+      <form onSubmit={submit} noValidate className={cardClass}>
+        {search.verified && !error ? <Alert tone="success">{t('signIn.verified')}</Alert> : null}
         {error ? <Alert>{describeAuthError(error)}</Alert> : null}
         {error?.status === 403 ? (
           resent ? (
@@ -165,6 +203,7 @@ export function SignInPage() {
           type="email"
           autoComplete="email"
           required
+          aria-invalid={emailInvalid(error) || undefined}
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />
@@ -173,6 +212,7 @@ export function SignInPage() {
           type="password"
           autoComplete="current-password"
           required
+          aria-invalid={passwordInvalid(error) || undefined}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
@@ -206,8 +246,10 @@ export function SignUpPage() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    // The checkbox is required, so browsers block the submit; this also covers ones that skip validation.
-    if (!acceptedPrivacy) return
+    const invalid =
+      validateCredentials(email, password, MIN_PASSWORD_LENGTH) ??
+      (acceptedPrivacy ? null : { code: 'PRIVACY_REQUIRED' })
+    if (invalid) return setError(invalid)
     setPending(true)
     setError(null)
     const result = await authClient.signUp.email({
@@ -218,9 +260,6 @@ export function SignUpPage() {
       callbackURL: VERIFIED_CALLBACK,
       locale: currentLocale(),
     })
-    // The verification link signs in without a password; a key made now saves asking for it on this device.
-    const accountId = result.data?.user?.id
-    if (accountId) void appGradeKeyring.remember(password, accountId)
     setPending(false)
     if (result.error) setError(result.error)
     else setSentTo(email)
@@ -264,13 +303,14 @@ export function SignUpPage() {
 
   return (
     <AuthLayout title={t('signUp.title')} intro={t('signUp.intro')}>
-      <form onSubmit={submit} className={cardClass}>
+      <form onSubmit={submit} noValidate className={cardClass}>
         {error ? <Alert>{describeAuthError(error)}</Alert> : null}
         <Field
           label={t('fields.email')}
           type="email"
           autoComplete="email"
           required
+          aria-invalid={emailInvalid(error) || undefined}
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />
@@ -279,6 +319,7 @@ export function SignUpPage() {
           type="password"
           autoComplete="new-password"
           required
+          aria-invalid={passwordInvalid(error) || undefined}
           minLength={MIN_PASSWORD_LENGTH}
           maxLength={128}
           hint={t('signUp.passwordHint', { min: MIN_PASSWORD_LENGTH })}
@@ -290,6 +331,7 @@ export function SignUpPage() {
             id={privacyId}
             type="checkbox"
             required
+            aria-invalid={error?.code === 'PRIVACY_REQUIRED' || undefined}
             checked={acceptedPrivacy}
             onChange={(event) => setAcceptedPrivacy(event.target.checked)}
             className="mt-0.5 size-4 shrink-0 accent-indigo-600"
@@ -327,6 +369,8 @@ export function ForgotPasswordPage() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    const invalid = validateCredentials(email, null)
+    if (invalid) return setError(invalid)
     setPending(true)
     setError(null)
     const result = await authClient.requestPasswordReset({ email, redirectTo: '/reset-password' })
@@ -338,7 +382,7 @@ export function ForgotPasswordPage() {
 
   return (
     <AuthLayout title={t('forgotPassword.title')} intro={t('forgotPassword.gradesWarning')}>
-      <form onSubmit={submit} className={cardClass}>
+      <form onSubmit={submit} noValidate className={cardClass}>
         {done ? (
           <Alert tone="success">{t('forgotPassword.sent')}</Alert>
         ) : (
@@ -349,6 +393,7 @@ export function ForgotPasswordPage() {
               type="email"
               autoComplete="email"
               required
+              aria-invalid={emailInvalid(error) || undefined}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -392,6 +437,8 @@ export function ResetPasswordPage() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    const invalid = validateCredentials(null, password, MIN_PASSWORD_LENGTH)
+    if (invalid) return setError(invalid)
     if (password !== confirmation) {
       setError({ code: 'PASSWORDS_DIFFER' })
       return
@@ -414,7 +461,7 @@ export function ResetPasswordPage() {
           </Link>
         </div>
       ) : (
-        <form onSubmit={submit} className={cardClass}>
+        <form onSubmit={submit} noValidate className={cardClass}>
           {error ? (
             <Alert>
               {error.code === 'PASSWORDS_DIFFER' ? t('errors.passwordsDiffer') : describeAuthError(error)}
@@ -425,6 +472,7 @@ export function ResetPasswordPage() {
             type="password"
             autoComplete="new-password"
             required
+            aria-invalid={passwordInvalid(error) || undefined}
             minLength={MIN_PASSWORD_LENGTH}
             maxLength={128}
             value={password}
@@ -435,6 +483,7 @@ export function ResetPasswordPage() {
             type="password"
             autoComplete="new-password"
             required
+            aria-invalid={error?.code === 'PASSWORDS_DIFFER' || undefined}
             value={confirmation}
             onChange={(e) => setConfirmation(e.target.value)}
           />
@@ -723,8 +772,8 @@ export function UnsubscribePage() {
 export function AccountPage() {
   const { t } = useTranslation(['auth', 'common'])
   const navigate = useNavigate()
-  const search = useSearch({ strict: false }) as { verified?: unknown }
   const { sync, state, user, sessionPending } = useAccountSync()
+  const store = useGuestStore()
   const { plan } = useGuestState()
   const [password, setPassword] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -785,6 +834,7 @@ export function AccountPage() {
       return
     }
     sync.stop()
+    store.replacePlan(null)
     void appGradeKeyring.forget(user.id)
     void navigate({ to: '/' })
   }
@@ -796,8 +846,6 @@ export function AccountPage() {
         plan ? { to: '/', label: t('account.backToPlan') } : { to: '/start', label: t('account.backHome') }
       }
     >
-      {search.verified ? <Alert tone="success">{t('account.verified')}</Alert> : null}
-
       <section className={cardClass} aria-labelledby="konto-plan">
         <h2 id="konto-plan" className="font-semibold">
           {t('account.plan.title')}
@@ -861,8 +909,10 @@ export function AccountPage() {
             <p className="text-sm text-zinc-600 dark:text-zinc-400">{t('account.delete.intro')}</p>
             {deleteError ? <Alert>{deleteError}</Alert> : null}
             <form
+              noValidate
               onSubmit={(event) => {
                 event.preventDefault()
+                if (!password) return setDeleteError(describeAuthError({ code: 'PASSWORD_REQUIRED' }))
                 setConfirmDelete(true)
               }}
               className="space-y-3"

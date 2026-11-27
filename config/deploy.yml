@@ -31,6 +31,8 @@ proxy:
   ssl: false
   # Keep Caddy's X-Forwarded-For: the app reads the visitor's address from its first entry (IP_ADDRESS_HEADER).
   forward_headers: true
+  # Chat answers aren't streamed; the API gives a question up to 100 s (run-chat.ts), so allow a little more.
+  response_timeout: 120
   # kamal-proxy moves traffic to a new container once this answers 200. The app migrates the database before it
   # listens, so a deploy with a slow migration needs the longer deploy_timeout below.
   healthcheck:

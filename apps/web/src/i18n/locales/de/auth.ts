@@ -1,5 +1,9 @@
 export const auth = {
   errors: {
+    emailRequired: 'Bitte gib deine E-Mail-Adresse ein.',
+    invalidEmail: 'Das sieht nicht nach einer E-Mail-Adresse aus.',
+    passwordRequired: 'Bitte gib dein Passwort ein.',
+    privacyRequired: 'Bitte bestätige die Datenschutzerklärung, um ein Konto zu erstellen.',
     passwordTooShort: 'Das Passwort muss mindestens {{min}} Zeichen lang sein.',
     userExists:
       'Mit dieser E-Mail-Adresse gibt es schon ein Konto. Melde dich an oder setze dein Passwort zurück.',
@@ -17,6 +21,7 @@ export const auth = {
     password: 'Passwort',
   },
   signIn: {
+    verified: 'Deine E-Mail-Adresse ist bestätigt. Melde dich mit deinem Passwort an.',
     title: 'Anmelden',
     intro:
       'Mit einem Konto ist dein Plan auf allen deinen Geräten verfügbar und nicht nur in diesem Browser.',
@@ -92,7 +97,6 @@ export const auth = {
   account: {
     loadingTitle: 'Konto',
     title: 'Dein Konto',
-    verified: 'Deine E-Mail-Adresse ist bestätigt. Willkommen!',
     adminLink: 'Verwaltung',
     backToPlan: 'Zurück zu deinem Plan',
     backHome: 'Zur Startseite',

@@ -124,6 +124,7 @@ describe('study assistant', () => {
       'https://example.org/handbuch',
     )
     expect(screen.queryByRole('link', { name: 'Trick' })).not.toBeInTheDocument()
+    expect(screen.getByText('(example.org)')).toBeInTheDocument()
     expect(log.querySelector('b, img')).toBeNull()
   })
 

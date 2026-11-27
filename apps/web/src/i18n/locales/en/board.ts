@@ -104,6 +104,9 @@ export const board = {
     send: 'Send',
     thinking: 'Thinking…',
     newConversation: 'New conversation',
+    newConversationTitle: 'Start a new conversation?',
+    newConversationBody: 'The current conversation is cleared and can’t be brought back.',
+    newConversationConfirm: 'Start new conversation',
     remaining_one: '{{count}} message left today',
     remaining_other: '{{count}} messages left today',
     unlimited: 'No daily limit',
@@ -549,7 +552,11 @@ export const board = {
     },
     kindChanged: '{{column}}: {{kind}}',
   },
+  undo: {
+    button: 'Undo',
+  },
   announce: {
+    undone: 'Last change undone',
     moved: '{{name}} moved to {{column}}',
     semesterInserted: 'New semester inserted at position {{number}}',
     semesterMoved: 'Semester moved to position {{number}}',

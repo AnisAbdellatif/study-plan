@@ -24,6 +24,7 @@ import { type FormEvent, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { calendarApi } from '../../lib/api.ts'
 import { cn } from '../../lib/cn.ts'
+import { useAnnounce } from '../announcer.tsx'
 import { Button } from '../ui/button.tsx'
 import { ConfirmDialog, Dialog } from '../ui/dialog.tsx'
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../ui/menu.tsx'
@@ -215,6 +216,7 @@ function FeedCard({
 }) {
   const { t } = useTranslation('calendar')
   const inputId = useId()
+  const announce = useAnnounce()
   const [copied, setCopied] = useState(false)
   const [confirm, setConfirm] = useState<'newLink' | 'delete' | null>(null)
   const [error, setError] = useState(false)
@@ -231,6 +233,7 @@ function FeedCard({
     try {
       await navigator.clipboard.writeText(feed.url)
       setCopied(true)
+      announce(t('feeds.copied'))
       window.setTimeout(() => setCopied(false), 2000)
     } catch {
       document.getElementById(inputId)?.focus()

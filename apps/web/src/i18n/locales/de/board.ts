@@ -101,6 +101,9 @@ export const board = {
     send: 'Senden',
     thinking: 'Denkt nach…',
     newConversation: 'Neues Gespräch',
+    newConversationTitle: 'Neues Gespräch beginnen?',
+    newConversationBody: 'Das aktuelle Gespräch wird gelöscht und lässt sich nicht wiederherstellen.',
+    newConversationConfirm: 'Neues Gespräch beginnen',
     remaining_one: 'Heute noch {{count}} Nachricht',
     remaining_other: 'Heute noch {{count}} Nachrichten',
     unlimited: 'Ohne Tageslimit',
@@ -548,7 +551,11 @@ export const board = {
     },
     kindChanged: '{{column}}: {{kind}}',
   },
+  undo: {
+    button: 'Rückgängig',
+  },
   announce: {
+    undone: 'Letzte Änderung rückgängig gemacht',
     moved: '{{name}} nach {{column}} verschoben',
     semesterInserted: 'Neues Semester an Position {{number}} eingefügt',
     semesterMoved: 'Semester an Position {{number}} verschoben',

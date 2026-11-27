@@ -298,6 +298,15 @@ describe('secrets', () => {
     expect(decryptSourceUrl(secret, sealed)).toBe(url)
     expect(decryptSourceUrl('another-secret-that-is-long-enough-for-it', sealed)).toBeNull()
     expect(decryptSourceUrl(secret, `${sealed.slice(0, -2)}AA`)).toBeNull()
+    // Too short to hold the full 16-byte tag, or with a truncated tag.
+    const [version, iv, data = ''] = sealed.split('.')
+    const short = Buffer.from(data, 'base64url')
+    expect(
+      decryptSourceUrl(secret, `${version}.${iv}.${short.subarray(0, 12).toString('base64url')}`),
+    ).toBeNull()
+    expect(
+      decryptSourceUrl(secret, `${version}.${iv}.${short.subarray(0, -4).toString('base64url')}`),
+    ).toBeNull()
   })
 
   it('derives feed tokens that change with the version', () => {

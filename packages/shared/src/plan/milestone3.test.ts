@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { flatRules } from '../engine/test-support.ts'
 import { presetSchema } from '../schema/preset.ts'
 import { addDays, daysBetween, planDeadlines, upcomingDeadlines } from './deadlines.ts'
-import { createIcs } from './ics.ts'
+import { createIcs, escapeIcsText } from './ics.ts'
 import { moveModule, setExamDate, setModuleResult, setTargetGrade } from './operations.ts'
 import { createPlanFromPreset, type Plan, planSchema } from './plan.ts'
 import { validatePlan } from './validation.ts'
@@ -274,5 +274,9 @@ describe('createIcs', () => {
     expect(unfolded).toContain(
       'SUMMARY:Prüfung: Halbleiterelektronik – mit einem sehr langen Zusatz\\, der gefaltet werden muss',
     )
+  })
+
+  it('escapes every kind of line break, including a lone carriage return', () => {
+    expect(escapeIcsText('a\r\nb\rc\nd')).toBe('a\\nb\\nc\\nd')
   })
 })

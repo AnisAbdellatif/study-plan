@@ -20,6 +20,16 @@ describe('presetSchema', () => {
     expect(issues(example)).toEqual([])
   })
 
+  it('rejects oversized module codes and grade lists', () => {
+    const longCode = clone()
+    if (longCode.modules[0]) longCode.modules[0].code = 'X'.repeat(101)
+    expect(presetSchema.safeParse(longCode).success).toBe(false)
+
+    const manyGrades = clone()
+    manyGrades.gradeRules.standardGrades = Array(101).fill(manyGrades.gradeRules.passThreshold)
+    expect(presetSchema.safeParse(manyGrades).success).toBe(false)
+  })
+
   it('rejects duplicate module codes', () => {
     const preset = clone()
     const first = preset.modules[0]

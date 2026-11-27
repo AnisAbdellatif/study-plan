@@ -57,7 +57,7 @@ export function ResultBadge({ module, passThreshold }: { module: PlanModule; pas
   const result = currentResult(module)
   // Solid badges: the cards are tinted by area now, so light result colours would blend into them.
   const base = 'rounded px-1.5 py-0.5 font-semibold tabular-nums shadow-sm'
-  const passed = 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-emerald-950'
+  const passed = 'bg-emerald-700 text-white dark:bg-emerald-500 dark:text-emerald-950'
   const failed = 'bg-red-600 text-white dark:bg-red-500 dark:text-red-950'
 
   switch (result.kind) {
@@ -104,6 +104,7 @@ export const ModuleCard = memo(function ModuleCard({
     // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard users open the details from the card menu
     <li
       ref={ref}
+      data-card={module.code}
       onClick={(event) => {
         // Menus and buttons on the card handle their own clicks; a drag never ends in a click.
         if ((event.target as HTMLElement).closest('button, a, input, [role="menu"], [role="menuitem"]'))

@@ -3,6 +3,10 @@ import type { Messages } from '../types.ts'
 
 export const auth = {
   errors: {
+    emailRequired: 'Please enter your email address.',
+    invalidEmail: 'That doesn’t look like an email address.',
+    passwordRequired: 'Please enter your password.',
+    privacyRequired: 'Please confirm the privacy policy to create an account.',
     passwordTooShort: 'Your password needs at least {{min}} characters.',
     userExists: 'There is already an account with this email address. Sign in or reset your password.',
     invalidToken: 'This link is invalid or has expired. Request a new one.',
@@ -18,6 +22,7 @@ export const auth = {
     password: 'Password',
   },
   signIn: {
+    verified: 'Your email address is confirmed. Sign in with your password.',
     title: 'Sign in',
     intro: 'With an account, your plan is available on all your devices, not just in this browser.',
     verificationResent: 'We’ve sent you a new confirmation email.',
@@ -91,7 +96,6 @@ export const auth = {
   account: {
     loadingTitle: 'Account',
     title: 'Your account',
-    verified: 'Your email address is confirmed. Welcome!',
     adminLink: 'Admin Dashboard',
     backToPlan: 'Back to your plan',
     backHome: 'Go to the home page',

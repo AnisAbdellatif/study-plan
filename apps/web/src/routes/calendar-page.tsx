@@ -1,3 +1,4 @@
+import { Tabs } from '@base-ui/react/tabs'
 import {
   type CalendarChange,
   type CalendarDisplay,
@@ -33,7 +34,6 @@ import { Button } from '../components/ui/button.tsx'
 import { ConfirmDialog } from '../components/ui/dialog.tsx'
 import { LoadingText } from '../components/ui/spinner.tsx'
 import { ApiError, CalendarFetchFailedError, calendarApi } from '../lib/api.ts'
-import { cn } from '../lib/cn.ts'
 
 const cardClass = 'space-y-3 rounded-xl bg-white p-4 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800'
 const linkClass = 'font-medium text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300'
@@ -110,33 +110,40 @@ function useCalendarDrafts(overview: CalendarOverview) {
   const [selections, setSelections] = useState<Record<string, CalendarSelection>>(initialSelections)
   const [state, setState] = useState<SaveState>('idle')
   const timers = useRef(new Map<string, number>())
+  const pending = useRef(new Map<string, () => void>())
   const queue = useRef<Promise<void>>(Promise.resolve())
 
   // A fresh overview from the server (new link, sync) replaces the local copy.
   useEffect(() => setDisplay(overview.display), [overview.display])
   useEffect(() => setSelections(initialSelections), [initialSelections])
+  // Leaving the page or closing the tab saves what is still waiting instead of dropping it.
   useEffect(() => {
-    const pending = timers.current
+    const flush = () => {
+      for (const run of [...pending.current.values()]) run()
+    }
+    window.addEventListener('pagehide', flush)
     return () => {
-      for (const timer of pending.values()) window.clearTimeout(timer)
+      window.removeEventListener('pagehide', flush)
+      flush()
     }
   }, [])
 
   const schedule = useCallback((key: string, save: () => Promise<unknown>) => {
     setState('saving')
     window.clearTimeout(timers.current.get(key))
-    timers.current.set(
-      key,
-      window.setTimeout(() => {
-        timers.current.delete(key)
-        queue.current = queue.current.then(() =>
-          save().then(
-            () => setState('saved'),
-            () => setState('error'),
-          ),
-        )
-      }, SAVE_DELAY_MS),
-    )
+    const run = () => {
+      window.clearTimeout(timers.current.get(key))
+      timers.current.delete(key)
+      pending.current.delete(key)
+      queue.current = queue.current.then(() =>
+        save().then(
+          () => setState('saved'),
+          () => setState('error'),
+        ),
+      )
+    }
+    pending.current.set(key, run)
+    timers.current.set(key, window.setTimeout(run, SAVE_DELAY_MS))
   }, [])
 
   const updateDisplay = useCallback(
@@ -634,14 +641,10 @@ function SubjectsManager({
   const { t } = useTranslation('calendar')
   const { sources, display, selections } = context
   const [activeId, setActiveId] = useState(sources[0]?.id)
-  const baseId = useId()
-  const tabRefs = useRef(new Map<string, HTMLButtonElement>())
   const active = sources.find((source) => source.id === activeId) ?? sources[0]
   const selection = active ? selections[active.id] : undefined
   if (!active || !selection) return null
   const settings = linkSettings(display, selection)
-  const tabId = (id: string) => `${baseId}-tab-${id}`
-  const panelId = `${baseId}-panel`
 
   const summary = (source: CalendarSourceView) => {
     const chosen = selections[source.id]
@@ -652,78 +655,54 @@ function SubjectsManager({
   const activeSummary = summary(active)
   const keptDates = feedEvents(groupedEvents(active.events, selection), settings, null).length
 
-  const move = (from: number, step: number) => {
-    const next = sources[(from + step + sources.length) % sources.length]
-    if (!next) return
-    setActiveId(next.id)
-    tabRefs.current.get(next.id)?.focus()
-  }
+  const panel = (
+    <>
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">
+        {t('subjects.kept', { kept: activeSummary.kept, total: activeSummary.total })} ·{' '}
+        {t('feeds.eventCount', { count: keptDates })}
+      </p>
+      <SubjectsSection
+        key={active.id}
+        events={active.events}
+        settings={settings}
+        onChange={(next) => onChange(active.id, selectionOf(next))}
+      />
+    </>
+  )
 
   return (
     <div className="space-y-3">
       {sources.length > 1 ? (
-        <div
-          role="tablist"
-          aria-label={t('subjects.linkTabs')}
-          className="flex gap-1 overflow-x-auto rounded-xl bg-zinc-100 p-1 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800"
-        >
-          {sources.map((source, index) => {
-            const selected = source.id === active.id
-            const { kept, total } = summary(source)
-            return (
-              <button
-                key={source.id}
-                ref={(element) => {
-                  if (element) tabRefs.current.set(source.id, element)
-                  else tabRefs.current.delete(source.id)
-                }}
-                id={tabId(source.id)}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                aria-controls={panelId}
-                tabIndex={selected ? 0 : -1}
-                onClick={() => setActiveId(source.id)}
-                onKeyDown={(event) => {
-                  if (event.key === 'ArrowRight') move(index, 1)
-                  else if (event.key === 'ArrowLeft') move(index, -1)
-                  else return
-                  event.preventDefault()
-                }}
-                className={cn(
-                  'flex min-w-0 shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 motion-reduce:transition-none sm:max-w-[16rem]',
-                  selected
-                    ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-zinc-200 dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700'
-                    : 'text-zinc-600 hover:bg-white/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100',
-                )}
-              >
-                <LinkBadge index={index} />
-                <span className="max-w-[10rem] truncate">{linkName(t, sources, source.id)}</span>
-                <span className="text-xs font-normal text-zinc-500 tabular-nums dark:text-zinc-400">
-                  {kept}/{total}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      ) : null}
-      <div
-        id={panelId}
-        // A panel of tabs only when there are tabs.
-        {...(sources.length > 1 ? { role: 'tabpanel', 'aria-labelledby': tabId(active.id) } : {})}
-        className="space-y-3"
-      >
-        <p className="text-sm text-zinc-600 dark:text-zinc-400">
-          {t('subjects.kept', { kept: activeSummary.kept, total: activeSummary.total })} ·{' '}
-          {t('feeds.eventCount', { count: keptDates })}
-        </p>
-        <SubjectsSection
-          key={active.id}
-          events={active.events}
-          settings={settings}
-          onChange={(next) => onChange(active.id, selectionOf(next))}
-        />
-      </div>
+        <Tabs.Root value={active.id} onValueChange={(value) => setActiveId(String(value))}>
+          <Tabs.List
+            activateOnFocus
+            aria-label={t('subjects.linkTabs')}
+            className="flex gap-1 overflow-x-auto rounded-xl bg-zinc-100 p-1 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800"
+          >
+            {sources.map((source, index) => {
+              const { kept, total } = summary(source)
+              return (
+                <Tabs.Tab
+                  key={source.id}
+                  value={source.id}
+                  className="flex min-w-0 shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-zinc-600 transition-colors hover:bg-white/60 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-indigo-500 motion-reduce:transition-none sm:max-w-[16rem] aria-selected:bg-white aria-selected:text-zinc-900 aria-selected:shadow-sm aria-selected:ring-1 aria-selected:ring-zinc-200 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100 dark:aria-selected:bg-zinc-800 dark:aria-selected:text-zinc-100 dark:aria-selected:ring-zinc-700"
+                >
+                  <LinkBadge index={index} />
+                  <span className="max-w-[10rem] truncate">{linkName(t, sources, source.id)}</span>
+                  <span className="text-xs font-normal text-zinc-500 tabular-nums dark:text-zinc-400">
+                    {kept}/{total}
+                  </span>
+                </Tabs.Tab>
+              )
+            })}
+          </Tabs.List>
+          <Tabs.Panel value={active.id} className="mt-3 space-y-3 outline-none">
+            {panel}
+          </Tabs.Panel>
+        </Tabs.Root>
+      ) : (
+        <div className="space-y-3">{panel}</div>
+      )}
     </div>
   )
 }

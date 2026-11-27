@@ -11,13 +11,14 @@ import {
 } from '@study-plan/shared'
 import { Link, Navigate, useNavigate, useSearch } from '@tanstack/react-router'
 import { ArrowLeft, Printer, RectangleHorizontal, RectangleVertical } from 'lucide-react'
-import { type CSSProperties, type ReactNode, useEffect, useId, useMemo, useState } from 'react'
+import { type CSSProperties, type ReactNode, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '../components/ui/button.tsx'
 import { currentIntlLocale, currentLocale } from '../i18n/index.ts'
 import { areaTone, moduleTone } from '../lib/area-colors.ts'
 import { cn } from '../lib/cn.ts'
 import { DEGREE_LABEL, formatCredits, formatGrade, formatGradeString } from '../lib/format.ts'
+import { useDocumentTitle } from '../lib/use-document-title.ts'
 import { useGuestState } from '../store/guest-store.ts'
 import { PRINT_ORIENTATIONS, type PrintOrientation } from './print-options.ts'
 
@@ -743,13 +744,7 @@ function PrintView({ plan }: { plan: Plan }) {
   const width = SHEET_WIDTH[orientation]
 
   // Browsers suggest the title as the PDF file name.
-  useEffect(() => {
-    const previous = document.title
-    document.title = t('documentTitle', { name: plan.name })
-    return () => {
-      document.title = previous
-    }
-  }, [plan.name, t])
+  useDocumentTitle(t('documentTitle', { name: plan.name }), { full: true })
 
   const selectOrientation = (next: PrintOrientation) =>
     void navigate({

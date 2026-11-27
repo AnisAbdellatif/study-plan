@@ -63,6 +63,8 @@ export interface ConfirmDialogProps {
   onOpenChange: (open: boolean) => void
   title: string
   description: ReactNode
+  /** Controls shown under the description, outside it so screen readers don't read them as description text. */
+  children?: ReactNode
   confirmLabel: string
   cancelLabel?: string
   destructive?: boolean
@@ -75,6 +77,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
+  children,
   confirmLabel,
   cancelLabel,
   destructive = false,
@@ -88,6 +91,7 @@ export function ConfirmDialog({
         <AlertDialog.Popup className={`${popupClass} ${popupWidth}`}>
           <AlertDialog.Title className={titleClass}>{title}</AlertDialog.Title>
           <AlertDialog.Description className={descriptionClass}>{description}</AlertDialog.Description>
+          {children}
           <div className="mt-5 flex justify-end gap-2">
             <AlertDialog.Close render={<Button variant="secondary" />}>
               {cancelLabel ?? t('actions.cancel')}
