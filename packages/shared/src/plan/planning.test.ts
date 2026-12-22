@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { isModulePassed } from '../engine/progress.ts'
 import { toHalves } from '../engine/units.ts'
 import { presetSchema } from '../schema/preset.ts'
-import { dependentModules } from './dependencies.ts'
+import { dependentModules, isAlternativePrerequisite } from './dependencies.ts'
 import { graduationForecast } from './forecast.ts'
 import { moveModule, PlanError, setModuleResult, setSemesterKind, setStartTerm } from './operations.ts'
 import { createPlanFromPreset, type Plan, planSchema } from './plan.ts'
@@ -137,6 +137,13 @@ describe('dependent modules', () => {
     const plan = planFor()
     expect(dependentModules(plan, 'INF-101').map((module) => module.code)).toContain('INF-102')
     expect(dependentModules(plan, 'INF-102').map((module) => module.code)).not.toContain('INF-101')
+  })
+
+  it('tells an alternative prerequisite from a required one', () => {
+    const either = { prerequisites: [{ anyOf: ['A', 'B'] }] }
+    expect(isAlternativePrerequisite(either, 'A')).toBe(true)
+    expect(isAlternativePrerequisite({ prerequisites: [...either.prerequisites, 'A'] }, 'A')).toBe(false)
+    expect(isAlternativePrerequisite(either, 'C')).toBe(false)
   })
 })
 

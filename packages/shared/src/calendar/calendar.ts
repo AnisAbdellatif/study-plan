@@ -210,6 +210,19 @@ export function isEventIncluded(event: CalendarEvent, settings: CalendarSettings
   )
 }
 
+/** `isEventIncluded` for many events: the exclusion lists can hold thousands of entries, so they are indexed once. */
+export function eventFilter(settings: CalendarSettings): (event: CalendarEvent) => boolean {
+  const subjects = new Set(settings.excludedSubjects)
+  const courses = new Set(settings.excludedCourses)
+  const slots = new Set(settings.excludedSlots)
+  const hidden = new Set(settings.hiddenEvents)
+  return (event) =>
+    !subjects.has(event.subject) &&
+    !courses.has(event.course) &&
+    !slots.has(slotKey(event.course, event.slot)) &&
+    !hidden.has(event.uid)
+}
+
 export interface TitleLabels {
   /** Put in front of cancelled dates, e.g. "Entfällt". */
   cancelled: string
@@ -235,11 +248,13 @@ export function feedEvents(
   settings: CalendarSettings,
   subjects: readonly string[] | null,
 ): CalendarEvent[] {
+  const isIncluded = eventFilter(settings)
+  const wanted = subjects === null ? null : new Set(subjects)
   return events
     .filter(
       (event) =>
-        isEventIncluded(event, settings) &&
-        (subjects === null || subjects.includes(event.subject)) &&
+        isIncluded(event) &&
+        (wanted === null || wanted.has(event.subject)) &&
         !(event.cancelled && settings.cancelled === 'hide'),
     )
     .sort((a, b) => a.start.localeCompare(b.start) || a.uid.localeCompare(b.uid))

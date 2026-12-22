@@ -9,3 +9,14 @@ export function dependentModules(plan: Pick<Plan, 'modules'>, code: string): Pla
       (module.prerequisites ?? []).some((prerequisite) => prerequisiteCodes(prerequisite).includes(code)),
   )
 }
+
+/**
+ * True when `module` accepts `code` only as one of several choices, so another module does as well. "Required for"
+ * would be too strong then.
+ */
+export function isAlternativePrerequisite(module: Pick<PlanModule, 'prerequisites'>, code: string): boolean {
+  const naming = (module.prerequisites ?? []).filter((prerequisite) =>
+    prerequisiteCodes(prerequisite).includes(code),
+  )
+  return naming.length > 0 && naming.every((prerequisite) => typeof prerequisite !== 'string')
+}
