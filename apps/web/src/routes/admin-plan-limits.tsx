@@ -172,6 +172,7 @@ export function PlanLimitDialog({
 
   return (
     <Dialog
+      disablePointerDismissal
       open={user !== null}
       onOpenChange={(open) => {
         if (!open) onClose()

@@ -241,6 +241,7 @@ export function CustomModuleDialog({ plan, target, onSave, onClose }: CustomModu
   const open = target !== null && (target.mode === 'create' || existing !== undefined)
   return (
     <Dialog
+      disablePointerDismissal
       open={open}
       onOpenChange={(next) => {
         if (!next) onClose()

@@ -1,6 +1,7 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog'
 import { Dialog as BaseDialog } from '@base-ui/react/dialog'
-import type { ReactNode } from 'react'
+import { X } from 'lucide-react'
+import { type ReactNode, useEffect, useEffectEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from './button.tsx'
 
@@ -16,6 +17,34 @@ const popupWidth = 'w-full sm:w-[min(28rem,calc(100vw-2rem))]'
 const titleClass = 'text-base font-semibold'
 const descriptionClass = 'mt-1 text-sm text-zinc-600 dark:text-zinc-400'
 
+interface CloseWatcherLike {
+  onclose: (() => void) | null
+  destroy: () => void
+}
+
+/**
+ * Android's Back closes the topmost open dialog instead of leaving the page, where the browser has CloseWatcher.
+ * Escape never reaches the watcher: Base UI handles it and cancels the key event.
+ */
+function useBackCloses(open: boolean, onOpenChange: (open: boolean) => void) {
+  const close = useEffectEvent(() => onOpenChange(false))
+  useEffect(() => {
+    const { CloseWatcher } = window as { CloseWatcher?: new () => CloseWatcherLike }
+    if (!open || !CloseWatcher || !window.matchMedia('(pointer: coarse)').matches) return
+    let watcher: CloseWatcherLike
+    const watch = () => {
+      watcher = new CloseWatcher()
+      watcher.onclose = () => {
+        // A watcher works once; the owner may keep the dialog open, so the next Back needs a new one.
+        watch()
+        close()
+      }
+    }
+    watch()
+    return () => watcher.destroy()
+  }, [open])
+}
+
 export interface DialogProps {
   /** `lg` for dialogs with tables. */
   size?: 'md' | 'lg'
@@ -24,6 +53,8 @@ export interface DialogProps {
    * so there is never a second scrollbar on the popup itself.
    */
   fill?: boolean
+  /** For dialogs with a form: a tap beside the dialog must not discard what was typed. */
+  disablePointerDismissal?: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   title: string
@@ -39,19 +70,33 @@ export function Dialog({
   children,
   size = 'md',
   fill = false,
+  disablePointerDismissal = false,
 }: DialogProps) {
+  const { t } = useTranslation()
+  useBackCloses(open, onOpenChange)
   return (
-    <BaseDialog.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
+    <BaseDialog.Root
+      open={open}
+      onOpenChange={(next) => onOpenChange(next)}
+      disablePointerDismissal={disablePointerDismissal}
+    >
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className={backdropClass} />
         <BaseDialog.Popup
           className={`${fill ? popupFillClass : popupClass} ${size === 'lg' ? 'w-full sm:w-[min(48rem,calc(100vw-2rem))]' : popupWidth}`}
         >
-          <BaseDialog.Title className={titleClass}>{title}</BaseDialog.Title>
+          <BaseDialog.Title className={`${titleClass} pr-10`}>{title}</BaseDialog.Title>
           {description ? (
             <BaseDialog.Description className={descriptionClass}>{description}</BaseDialog.Description>
           ) : null}
           <div className={fill ? 'mt-4 flex min-h-0 flex-1 flex-col' : 'mt-4'}>{children}</div>
+          {/* Last in the popup, so opening it still focuses the first field. */}
+          <BaseDialog.Close
+            render={<Button variant="ghost" size="icon" className="absolute top-3 right-3" />}
+            aria-label={t('actions.close')}
+          >
+            <X aria-hidden className="size-4" />
+          </BaseDialog.Close>
         </BaseDialog.Popup>
       </BaseDialog.Portal>
     </BaseDialog.Root>
@@ -84,6 +129,7 @@ export function ConfirmDialog({
   onConfirm,
 }: ConfirmDialogProps) {
   const { t } = useTranslation()
+  useBackCloses(open, onOpenChange)
   return (
     <AlertDialog.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
       <AlertDialog.Portal>
@@ -92,7 +138,7 @@ export function ConfirmDialog({
           <AlertDialog.Title className={titleClass}>{title}</AlertDialog.Title>
           <AlertDialog.Description className={descriptionClass}>{description}</AlertDialog.Description>
           {children}
-          <div className="mt-5 flex justify-end gap-2">
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
             <AlertDialog.Close render={<Button variant="secondary" />}>
               {cancelLabel ?? t('actions.cancel')}
             </AlertDialog.Close>

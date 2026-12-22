@@ -4,6 +4,7 @@ import {
   type CalendarEvent,
   type CalendarFeedView,
   type CalendarOverview,
+  type CalendarSelection,
   calendarColor,
   calendarDisplaySchema,
   calendarSelectionSchema,
@@ -135,6 +136,54 @@ function feedDates(
       : []
   })
   return mixedFeedEvents(links, feed.subjects)
+}
+
+/** For every subject that a new grouping of a link's courses leaves without any: the subjects its courses are in now. */
+function movedSubjects(
+  events: readonly CalendarEvent[],
+  before: CalendarSelection,
+  after: CalendarSelection,
+): Map<string, Set<string>> {
+  const now = groupedEvents(events, after)
+  const left = new Set(now.map((event) => event.subject))
+  const moved = new Map<string, Set<string>>()
+  groupedEvents(events, before).forEach(({ subject }, index) => {
+    const target = now[index]?.subject
+    if (target === undefined || left.has(subject)) return
+    moved.set(subject, (moved.get(subject) ?? new Set()).add(target))
+  })
+  return moved
+}
+
+/** Feeds of single subjects name them: they follow a link's courses into other subjects instead of running empty. */
+async function moveFeedSubjects(
+  tx: Database,
+  userId: string,
+  sourceId: string,
+  moved: ReadonlyMap<string, ReadonlySet<string>>,
+) {
+  if (moved.size === 0) return
+  const feeds = (await feedsOf(tx, userId)).filter(
+    (feed) => feed.sourceIds.includes(sourceId) && feed.subjects?.some((subject) => moved.has(subject)),
+  )
+  if (feeds.length === 0) return
+  const others = (await sourcesOf(tx, userId)).filter((source) => source.id !== sourceId)
+  for (const feed of feeds) {
+    // Another link of a mixed feed may have a subject of the same name, which stays.
+    const elsewhere = new Set(
+      others
+        .filter((source) => feed.sourceIds.includes(source.id))
+        .flatMap((source) => calendarSubjects(groupedEvents(source.events, readSelection(source.selection)))),
+    )
+    const subjects = (feed.subjects ?? []).flatMap((subject) => {
+      const targets = moved.get(subject)
+      return targets ? [...(elsewhere.has(subject) ? [subject] : []), ...targets] : [subject]
+    })
+    await tx
+      .update(calendarFeed)
+      .set({ subjects: [...new Set(subjects)] })
+      .where(eq(calendarFeed.id, feed.id))
+  }
 }
 
 async function overview(db: Database, config: Config, userId: string): Promise<CalendarOverview> {
@@ -329,23 +378,27 @@ export function calendarRoutes(dependencies: CalendarDependencies) {
     return c.json(await overview(db, config, userId))
   })
 
-  /** The student's choices, short names and colours for one link's subjects and dates. */
+  /**
+   * The student's choices, short names and colours for one link's subjects and dates. Feeds of single subjects follow
+   * courses that are moved to another subject.
+   */
   routes.put('/sources/:id/selection', async (c) => {
     const body = selectionBody.safeParse(await readJson(c.req.raw))
     if (!body.success) return c.json({ error: 'invalid_request' }, 400)
     const { base, ...next } = body.data
-    const own = isOwnSource(c.get('user').id, c.req.param('id'))
+    const userId = c.get('user').id
+    const own = isOwnSource(userId, c.req.param('id'))
     return db.transaction(async (tx) => {
+      await lockCalendar(tx, userId)
       const [source] = await tx
-        .select({ selection: calendarSource.selection, events: calendarSource.events })
+        .select({ id: calendarSource.id, selection: calendarSource.selection, events: calendarSource.events })
         .from(calendarSource)
         .where(own)
         .for('update')
       if (!source) return c.json({ error: 'not_found' }, 404)
       // Both sides are within the limits, but together they may not be.
-      const chosen = calendarSelectionSchema.safeParse(
-        base ? applyChange(readSelection(source.selection), base, next) : next,
-      )
+      const before = readSelection(source.selection)
+      const chosen = calendarSelectionSchema.safeParse(base ? applyChange(before, base, next) : next)
       if (!chosen.success) return c.json({ error: 'invalid_request' }, 400)
       // A subject made by moving a course gets a colour like any other.
       const selection = withSubjectColors(
@@ -353,6 +406,7 @@ export function calendarRoutes(dependencies: CalendarDependencies) {
         calendarSubjects(groupedEvents(source.events, chosen.data)),
       )
       await tx.update(calendarSource).set({ selection, updatedAt: new Date() }).where(own)
+      await moveFeedSubjects(tx, userId, source.id, movedSubjects(source.events, before, selection))
       return c.json(selection)
     })
   })

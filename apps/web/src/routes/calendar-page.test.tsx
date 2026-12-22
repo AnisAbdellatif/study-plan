@@ -1,4 +1,5 @@
 import {
+  type CalendarDisplay,
   type CalendarEvent,
   type CalendarFeedView,
   type CalendarOverview,
@@ -15,12 +16,16 @@ import i18n from '../i18n/index.ts'
 import { createAppRouter } from '../router.tsx'
 import { createGuestStore, GuestStoreContext } from '../store/guest-store.ts'
 
+const session = vi.hoisted(() => ({ failed: false, retry: vi.fn() }))
+
 vi.mock('../components/account-sync.tsx', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../components/account-sync.tsx')>()),
   useAccountSync: () => ({
-    user: { id: 'u1', email: 'studi@example.org', role: 'user' },
+    user: session.failed ? null : { id: 'u1', email: 'studi@example.org', role: 'user' },
     state: { kind: 'no_account_plan' },
     sessionPending: false,
+    sessionFailed: session.failed,
+    retrySession: session.retry,
     sync: { stop: vi.fn(), uploadLocal: vi.fn(), retry: vi.fn(), linkedPlanId: vi.fn(() => null) },
   }),
 }))
@@ -134,13 +139,18 @@ const TWO_LINKS = () =>
   ])
 
 function mockApi(initial: CalendarOverview) {
-  const savedSelections: { source: string; selection: CalendarSelection }[] = []
+  const savedSelections: { source: string; selection: CalendarSelection; base: CalendarSelection }[] = []
+  const savedDisplays: { display: CalendarDisplay; base: CalendarDisplay }[] = []
   const createdFeeds: { name: string; sources: string[]; subjects: string[] | null }[] = []
   let current = initial
+  /** What happens to requests of a method and path, e.g. a failure; the usual answer without one. */
+  const intercept = new Map<string, () => Promise<Response> | Response>()
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
     const body = () => JSON.parse(String(init?.body))
+    const special = intercept.get(`${method} ${url}`)
+    if (special) return special()
     if (url === '/api/calendar' && method === 'GET') return respond(current)
     if (url === '/api/calendar/sources' && method === 'POST') {
       const { url: link, label } = body() as { url: string; label?: string }
@@ -158,10 +168,25 @@ function mockApi(initial: CalendarOverview) {
     }
     const selectionPath = /^\/api\/calendar\/sources\/([^/]+)\/selection$/.exec(url)
     if (selectionPath && method === 'PUT') {
-      savedSelections.push({ source: selectionPath[1] ?? '', selection: body() })
-      return respond(body())
+      const { base, ...chosen } = body()
+      savedSelections.push({ source: selectionPath[1] ?? '', selection: chosen, base })
+      return respond(chosen)
     }
-    if (url === '/api/calendar/display' && method === 'PUT') return respond(body())
+    if (url === '/api/calendar/display' && method === 'PUT') {
+      const { base, ...display } = body()
+      savedDisplays.push({ display, base })
+      return respond(display)
+    }
+    const sourcePath = /^\/api\/calendar\/sources\/([^/]+)$/.exec(url)
+    if (sourcePath && method === 'DELETE') {
+      const sources = current.sources.filter((source) => source.id !== sourcePath[1])
+      const feeds = current.feeds.filter((feed) => feed.sources[0] !== sourcePath[1])
+      current = sources.length > 0 ? connected(sources, feeds) : EMPTY
+      return respond(current)
+    }
+    if (url === '/api/calendar/refresh' && method === 'POST') return respond(current)
+    if (url.startsWith('/api/calendar/feeds/') && method === 'DELETE')
+      return new Response(null, { status: 204 })
     if (url === '/api/calendar/feeds' && method === 'POST') {
       const created = body() as { name: string; sources: string[]; subjects: string[] | null }
       createdFeeds.push(created)
@@ -175,7 +200,7 @@ function mockApi(initial: CalendarOverview) {
     }
     return respond({ error: 'not_found' }, 404)
   })
-  return { savedSelections, createdFeeds }
+  return { savedSelections, savedDisplays, createdFeeds, intercept }
 }
 
 function renderCalendar() {
@@ -193,6 +218,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  session.failed = false
   vi.restoreAllMocks()
 })
 
@@ -445,6 +471,212 @@ describe('calendar page', () => {
     if (!list) throw new Error('no change list')
     expect(within(list).getByText('Entfällt')).toBeInTheDocument()
     expect(within(list).getByText('Vorlesung: Rechnernetze')).toBeInTheDocument()
+  })
+
+  it('keeps a change that could not be saved, says so and saves it on request', async () => {
+    const { savedSelections, savedDisplays, intercept } = mockApi(connected())
+    const failure = () => respond({ error: 'unknown' }, 500)
+    intercept.set('PUT /api/calendar/sources/s1/selection', failure)
+    const user = renderCalendar()
+    const databases = await screen.findByRole('checkbox', { name: 'Datenbanksysteme in den Kalendern' })
+    await user.click(databases)
+    expect(await screen.findByRole('alert', {}, { timeout: 2000 })).toHaveTextContent(
+      'Speichern fehlgeschlagen.',
+    )
+    // Something else that is saved does not hide it.
+    await user.click(screen.getByRole('checkbox', { name: /Farbpunkt vor den Titel/ }))
+    await waitFor(() => expect(savedDisplays).toHaveLength(1), { timeout: 2000 })
+    expect(savedDisplays[0]).toMatchObject({ display: { colorDots: true }, base: { colorDots: false } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Speichern fehlgeschlagen.')
+    expect(screen.queryByText('Gespeichert')).not.toBeInTheDocument()
+    expect(databases).not.toBeChecked()
+
+    intercept.clear()
+    await user.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await screen.findByText('Gespeichert')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Fächer und Termine' })).toHaveFocus()
+    expect(savedSelections).toHaveLength(1)
+    expect(savedSelections[0]?.selection.excludedSubjects).toEqual(['Datenbanksysteme'])
+    expect(savedSelections[0]?.base.excludedSubjects).toEqual([])
+  })
+
+  it('saves waiting changes before syncing and keeps those made meanwhile', async () => {
+    const { savedSelections, intercept } = mockApi(connected())
+    let answer = () => {}
+    let savedFirst = -1
+    intercept.set('POST /api/calendar/refresh', () => {
+      savedFirst = savedSelections.length
+      return new Promise((resolve) => {
+        answer = () => resolve(respond(connected()))
+      })
+    })
+    const user = renderCalendar()
+    await user.click(await screen.findByRole('checkbox', { name: 'Datenbanksysteme in den Kalendern' }))
+    await user.click(screen.getByRole('button', { name: 'Jetzt abgleichen' }))
+    await waitFor(() => expect(savedFirst).toBe(1))
+    await user.click(screen.getByRole('checkbox', { name: 'Rechnernetze in den Kalendern' }))
+    answer()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Jetzt abgleichen' })).toBeEnabled())
+    expect(screen.getByRole('checkbox', { name: 'Rechnernetze in den Kalendern' })).not.toBeChecked()
+    await waitFor(() => expect(savedSelections).toHaveLength(2), { timeout: 2000 })
+    expect(savedSelections[1]?.selection.excludedSubjects).toContain('Rechnernetze')
+  })
+
+  it('saves waiting changes at once when the tab is closed, with requests that outlive it', async () => {
+    const { savedSelections, savedDisplays } = mockApi(connected())
+    const user = renderCalendar()
+    await user.click(await screen.findByRole('checkbox', { name: 'Datenbanksysteme in den Kalendern' }))
+    await user.click(screen.getByRole('checkbox', { name: /Farbpunkt vor den Titel/ }))
+    expect(savedSelections).toHaveLength(0)
+    window.dispatchEvent(new Event('pagehide'))
+    expect(savedSelections).toHaveLength(1)
+    expect(savedDisplays).toHaveLength(1)
+    const saves = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PUT')
+    expect(saves.map(([, init]) => init?.keepalive)).toEqual([true, true])
+  })
+
+  it('removes a connection by name and moves the focus on', async () => {
+    mockApi(TWO_LINKS())
+    const user = renderCalendar()
+    await user.click(await screen.findByRole('button', { name: '„Zweitfach“ entfernen' }))
+    let dialog = await screen.findByRole('alertdialog', { name: 'Stud.IP-Verbindung „Zweitfach“ entfernen?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Entfernen' }))
+    const heading = await screen.findByRole('heading', { name: 'Deine Stud.IP-Verbindungen (1/4)' })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(screen.queryByLabelText('Abo-Adresse für Zweitfach')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '„Verbindung 1“ entfernen' }))
+    dialog = await screen.findByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Entfernen' }))
+    expect(await screen.findByRole('button', { name: 'Verbinden' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
+  })
+
+  it('moves the focus into the connection forms and back to their buttons', async () => {
+    mockApi(connected())
+    const user = renderCalendar()
+    await user.click(await screen.findByRole('button', { name: '„Verbindung 1“ ändern' }))
+    expect(screen.getByLabelText('Adresse deines Stud.IP-Kalenders')).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    expect(screen.getByRole('button', { name: '„Verbindung 1“ ändern' })).toHaveFocus()
+
+    await user.click(screen.getByRole('button', { name: 'Verbindung hinzufügen' }))
+    await user.type(
+      screen.getByLabelText('Adresse deines Stud.IP-Kalenders'),
+      'https://studip.uni-hannover.de/dispatch.php/ical/index/Zw34Xy56',
+    )
+    await user.click(screen.getByRole('button', { name: 'Verbinden' }))
+    expect(await screen.findByRole('button', { name: '„Verbindung 2“ ändern' })).toHaveFocus()
+  })
+
+  it('moves the focus on when a calendar is deleted or a course gets another subject', async () => {
+    mockApi(TWO_LINKS())
+    const user = renderCalendar()
+    await user.click(await screen.findByRole('button', { name: 'Aktionen für Zweitfach' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Löschen' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Löschen' }))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Deine Kalender' })).toHaveFocus())
+    expect(await screen.findByText('„Zweitfach“ ist gelöscht.')).toBeInTheDocument()
+
+    const [mergeDatabases] = screen.getAllByRole('button', { name: 'Zusammenführen' })
+    if (!mergeDatabases) throw new Error('no merge button')
+    await user.click(mergeDatabases)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('radio', { name: 'Rechnernetze' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Übernehmen' }))
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: 'Rechnernetze in den Kalendern' })).toHaveFocus(),
+    )
+    expect(await screen.findByText('Jetzt im Fach „Rechnernetze“.')).toBeInTheDocument()
+  })
+
+  it('keeps changes made while a calendar per subject is added', async () => {
+    const { intercept, createdFeeds } = mockApi(connected())
+    const answers: (() => void)[] = []
+    let created = 0
+    intercept.set('POST /api/calendar/feeds', () => {
+      created += 1
+      const feed = { ...feedView(`n${created}`, `Neu ${created}`, ['s1']), subjects: ['x'] }
+      return new Promise((resolve) => answers.push(() => resolve(respond(feed, 201))))
+    })
+    const user = renderCalendar()
+    await user.click(await screen.findByRole('button', { name: 'Einen Kalender pro Fach' }))
+    await user.click(screen.getByRole('button', { name: 'Aktionen für Stundenplan' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Löschen' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Löschen' }))
+    await waitFor(() =>
+      expect(screen.queryByLabelText('Abo-Adresse für Stundenplan')).not.toBeInTheDocument(),
+    )
+    answers[0]?.()
+    expect(await screen.findByLabelText('Abo-Adresse für Neu 1')).toBeInTheDocument()
+    await waitFor(() => expect(answers).toHaveLength(2))
+    answers[1]?.()
+    expect(await screen.findByLabelText('Abo-Adresse für Neu 2')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Abo-Adresse für Stundenplan')).not.toBeInTheDocument()
+    expect(createdFeeds).toEqual([])
+  })
+
+  it('shows a single hidden or cancelled date as such and brings the hidden one back', async () => {
+    const { savedSelections } = mockApi(
+      connected([
+        sourceView(
+          's1',
+          null,
+          [
+            event('h1', 'Vorlesung: Logik', '2026-10-14T13:00:00.000Z'),
+            event('k1', 'Seminar: Blockkurs', '2026-10-15T13:00:00.000Z', { cancelled: true }),
+          ],
+          selection({ hiddenEvents: ['h1'] }),
+        ),
+      ]),
+    )
+    const user = renderCalendar()
+    const hidden = await screen.findByRole('checkbox', { name: /14\. Okt/ })
+    expect(hidden).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /15\. Okt.*entfällt/ })).toBeChecked()
+    await user.click(hidden)
+    expect(hidden).toBeChecked()
+    await waitFor(() => expect(savedSelections.at(-1)?.selection.hiddenEvents).toEqual([]), { timeout: 2000 })
+  })
+
+  it('shows the ends in the change list when only the end moved', async () => {
+    const moved = {
+      kind: 'moved' as const,
+      sourceId: 's1',
+      uid: 'a1',
+      subject: 'Rechnernetze',
+      course: 'Vorlesung: Rechnernetze',
+      start: '2026-10-13T13:00:00.000Z',
+      end: '2026-10-13T15:00:00.000Z',
+      previousStart: '2026-10-13T13:00:00.000Z',
+      previousEnd: '2026-10-13T14:30:00.000Z',
+      detectedAt: '2026-10-13T05:00:00.000Z',
+    }
+    mockApi({ ...connected(), changes: [moved] })
+    renderCalendar()
+    expect(await screen.findByText(/^vorher .*15:00–16:30$/)).toBeInTheDocument()
+    expect(screen.getByText(/15:00–17:00$/)).toBeInTheDocument()
+  })
+
+  it('offers another try when the calendar or the session cannot be loaded', async () => {
+    const { intercept } = mockApi(connected())
+    intercept.set('GET /api/calendar', () => respond({ error: 'unknown' }, 500))
+    const user = renderCalendar()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Dein Kalender ließ sich gerade nicht laden.')
+    intercept.clear()
+    await user.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await screen.findByRole('heading', { name: 'Deine Kalender' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+  })
+
+  it('does not send a student to the sign-in page when only the session check failed', async () => {
+    session.failed = true
+    mockApi(connected())
+    const user = renderCalendar()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Stundenplan-Kalender' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Erneut versuchen' }))
+    expect(session.retry).toHaveBeenCalled()
   })
 
   it('is available in English', async () => {

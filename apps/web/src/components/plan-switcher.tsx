@@ -236,6 +236,7 @@ export function PlanSwitcher({ plan }: { plan: Plan }) {
         </p>
       ) : null}
       <Dialog
+        disablePointerDismissal
         open={renaming === plan.id}
         onOpenChange={(open) => {
           if (!open) setRenaming(null)

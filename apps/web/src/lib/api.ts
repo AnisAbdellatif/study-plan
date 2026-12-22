@@ -145,8 +145,8 @@ export interface ChatRequest {
 /** The study assistant. The server sends the model the plan's programme data only, never grades. */
 export const chatApi = {
   status: (): Promise<ChatStatus> => request<ChatStatus>('/api/chat/status'),
-  send: (body: ChatRequest): Promise<ChatReply> =>
-    request<ChatReply>('/api/chat', { method: 'POST', body: JSON.stringify(body) }),
+  send: (body: ChatRequest, signal?: AbortSignal): Promise<ChatReply> =>
+    request<ChatReply>('/api/chat', { method: 'POST', body: JSON.stringify(body), signal }),
 }
 
 export interface ContactMessage {
@@ -241,6 +241,17 @@ async function calendarRequest<T>(path: string, init?: RequestInit): Promise<T> 
   return (response.status === 204 ? undefined : await response.json()) as T
 }
 
+/**
+ * Browsers finish a `keepalive` request after the page is closed, but refuse one when the bodies on their way are
+ * over 64 KiB together. Long choices go without it.
+ */
+const MAX_KEEPALIVE_LENGTH = 20_000
+
+const saveInit = (body: unknown): RequestInit => {
+  const text = JSON.stringify(body)
+  return { method: 'PUT', body: text, keepalive: text.length <= MAX_KEEPALIVE_LENGTH }
+}
+
 /** The student's Stud.IP calendars and the feeds made from them. The links never come back from the server. */
 export const calendarApi = {
   get: (): Promise<CalendarOverview> => calendarRequest<CalendarOverview>('/api/calendar'),
@@ -261,16 +272,18 @@ export const calendarApi = {
     }),
   refresh: (): Promise<CalendarOverview> =>
     calendarRequest<CalendarOverview>('/api/calendar/refresh', { method: 'POST' }),
-  saveDisplay: (display: CalendarDisplay): Promise<CalendarDisplay> =>
-    calendarRequest<CalendarDisplay>('/api/calendar/display', {
-      method: 'PUT',
-      body: JSON.stringify(display),
-    }),
-  saveSelection: (sourceId: string, selection: CalendarSelection): Promise<CalendarSelection> =>
-    calendarRequest<CalendarSelection>(`/api/calendar/sources/${encodeURIComponent(sourceId)}/selection`, {
-      method: 'PUT',
-      body: JSON.stringify(selection),
-    }),
+  /** `base` is what the change started from: the server applies only the difference to what it has. */
+  saveDisplay: (display: CalendarDisplay, base: CalendarDisplay): Promise<CalendarDisplay> =>
+    calendarRequest<CalendarDisplay>('/api/calendar/display', saveInit({ ...display, base })),
+  saveSelection: (
+    sourceId: string,
+    selection: CalendarSelection,
+    base: CalendarSelection,
+  ): Promise<CalendarSelection> =>
+    calendarRequest<CalendarSelection>(
+      `/api/calendar/sources/${encodeURIComponent(sourceId)}/selection`,
+      saveInit({ ...selection, base }),
+    ),
   createFeed: (feed: {
     name: string
     sources: string[]

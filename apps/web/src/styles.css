@@ -1,7 +1,14 @@
 @import "tailwindcss";
 
 /* Dark mode follows the .dark class on <html>, set from the saved choice or the system setting (see src/lib/theme.ts). */
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark {
+  /* Paper is white, so printing always uses the light look. */
+  @media not print {
+    &:where(.dark, .dark *) {
+      @slot;
+    }
+  }
+}
 
 /* The product name uses Outfit, bundled in our own files (see brand-font.css); the CSP only allows own fonts. */
 @theme {
@@ -27,14 +34,25 @@
     --color-zinc-600: oklch(38% 0.016 286);
   }
 
-  .dark {
-    --color-zinc-400: oklch(80% 0.012 286);
-    --color-zinc-500: oklch(66% 0.015 286);
-    --color-zinc-600: oklch(48% 0.014 286);
-    --color-zinc-700: oklch(41% 0.01 286);
-    --color-zinc-800: oklch(33% 0.008 286);
-    --color-zinc-900: oklch(27.5% 0.007 286);
-    --color-zinc-950: oklch(22% 0.006 286);
+  @media not print {
+    .dark {
+      --color-zinc-400: oklch(80% 0.012 286);
+      --color-zinc-500: oklch(66% 0.015 286);
+      --color-zinc-600: oklch(48% 0.014 286);
+      --color-zinc-700: oklch(41% 0.01 286);
+      --color-zinc-800: oklch(33% 0.008 286);
+      --color-zinc-900: oklch(27.5% 0.007 286);
+      --color-zinc-950: oklch(22% 0.006 286);
+    }
+  }
+
+  /* Form fields draw their border with zinc-300 (light) or zinc-700 (dark). It marks the control, so it needs 3:1. */
+  .dark :is(input, select, textarea) {
+    --color-zinc-700: oklch(60% 0.014 286);
+  }
+
+  :root:not(.dark) :is(input, select, textarea) {
+    --color-zinc-300: oklch(62% 0.015 286);
   }
 
   body {

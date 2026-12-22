@@ -25,21 +25,27 @@ export function ProgrammeFileImport({ result, onResult, children }: ProgrammeFil
   const [idSuffix] = useState(() => newId().replace(/-/g, '').slice(0, 8))
   const [fileName, setFileName] = useState<string | null>(null)
   const [readError, setReadError] = useState(false)
+  // The latest pick; a slower read of an earlier file is ignored.
+  const latestPick = useRef(0)
 
   const onFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
-    try {
-      const text = await file.text()
-      setReadError(false)
-      setFileName(file.name)
-      onResult(parseCustomPreset(text, null, idSuffix))
-    } catch {
+    latestPick.current += 1
+    const pick = latestPick.current
+    // The previous file must not stay on offer while the new one is read.
+    setReadError(false)
+    setFileName(null)
+    onResult(null)
+    const text = await file.text().catch(() => null)
+    if (pick !== latestPick.current) return
+    if (text === null) {
       setReadError(true)
-      setFileName(null)
-      onResult(null)
+      return
     }
+    setFileName(file.name)
+    onResult(parseCustomPreset(text, null, idSuffix))
   }
 
   return (
@@ -73,7 +79,11 @@ export function ProgrammeFileImport({ result, onResult, children }: ProgrammeFil
       {result && !result.success ? <FailureReport failure={result} /> : null}
       {result?.success ? (
         <>
-          <PresetPreview preset={result.preset} warnings={result.warnings} />
+          <PresetPreview
+            preset={result.preset}
+            warnings={result.warnings}
+            notInAverage={result.notInAverage}
+          />
           {children}
         </>
       ) : null}

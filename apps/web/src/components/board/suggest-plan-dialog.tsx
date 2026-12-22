@@ -42,6 +42,7 @@ export function SuggestPlanDialog({
   const { t } = useTranslation('board')
   return (
     <Dialog
+      disablePointerDismissal
       open={open}
       onOpenChange={onOpenChange}
       title={t('suggest.title')}

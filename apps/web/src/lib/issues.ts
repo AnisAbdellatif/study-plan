@@ -173,6 +173,7 @@ export function describeIssues(plan: Plan, issues: readonly PlanIssue[]): Descri
           t('issues:leaveSemesterModules', {
             term: formatTerm(addTerms(plan.startTerm, index), currentLocale()),
             names: issue.codes.map(nameOf).join(', '),
+            count: issue.codes.length,
           }),
         )
         break

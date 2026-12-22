@@ -121,7 +121,7 @@ describe('programme flow on the start page', () => {
     expect(await screen.findByText('Die Antwort passt')).toBeInTheDocument()
     expect(screen.getByText(new RegExp(`^${example.modules.length} Module, davon`))).toBeInTheDocument()
     expect(
-      screen.getByText(`1 von ${example.modules.length} Modulen mit Angaben aus dem Modulkatalog`),
+      screen.getByText(`1 von ${example.modules.length} Modulen mit Angaben aus dem Modulhandbuch`),
     ).toBeInTheDocument()
     const notes = screen.getByText('Hinweise des Sprachmodells').closest('details')
     if (!notes) throw new Error('expected the notes section')

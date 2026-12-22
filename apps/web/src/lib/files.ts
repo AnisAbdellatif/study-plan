@@ -1,4 +1,4 @@
-import type { Plan } from '@study-plan/shared'
+import { localIsoDate, type Plan } from '@study-plan/shared'
 
 const UMLAUTS: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss' }
 
@@ -10,7 +10,7 @@ export const slugify = (value: string): string =>
     .replace(/^-+|-+$/g, '')
 
 export const exportFilename = (plan: Plan, date: Date): string =>
-  `study-plan-${slugify(plan.name) || 'export'}-${date.toISOString().slice(0, 10)}.json`
+  `study-plan-${slugify(plan.name) || 'export'}-${localIsoDate(date)}.json`
 
 export const calendarFilename = (plan: Plan): string => `exam-dates-${slugify(plan.name) || 'study-plan'}.ics`
 

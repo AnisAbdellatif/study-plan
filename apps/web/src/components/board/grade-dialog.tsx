@@ -432,6 +432,7 @@ export function GradeDialog({ module, plan, onSave, onClose }: GradeDialogProps)
   }, [plan.id, onClose])
   return (
     <Dialog
+      disablePointerDismissal
       open={module !== null}
       onOpenChange={(open) => {
         if (!open) onClose()

@@ -148,6 +148,36 @@ describe('choosing a preset on the start page', () => {
     expect(within(section).queryByRole('combobox')).not.toBeInTheDocument()
   })
 
+  it('announces a failed list or preset and loads it again', async () => {
+    let listFails = true
+    let presetFails = true
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url === '/api/presets') {
+        return listFails ? respond({ error: 'internal_error' }, 500) : respond({ presets: summaries })
+      }
+      if (url === `/api/presets/${ROW_ID}` && !presetFails) {
+        return respond({ preset: { ...example, id: `preset/${ROW_ID}` } })
+      }
+      return respond({ error: 'internal_error' }, 500)
+    })
+    const { user } = renderStart()
+    const section = await screen.findByRole('region', { name: 'Studiengang auswählen' })
+    expect(await within(section).findByRole('alert')).toHaveTextContent(
+      'Die Studiengänge konnten gerade nicht geladen werden',
+    )
+    listFails = false
+    await user.click(within(section).getByRole('button', { name: 'Erneut versuchen' }))
+
+    await user.click(await within(section).findByRole('combobox'))
+    await user.click(within(section).getByRole('option', { name: /Informatik/ }))
+    expect(await within(section).findByRole('alert')).toBeInTheDocument()
+    presetFails = false
+    await user.click(within(section).getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await within(section).findByText('Die Antwort passt')).toBeInTheDocument()
+    expect(within(section).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('keeps the other options working when the list cannot be loaded', async () => {
     mockPresets(() => respond({ error: 'internal_error' }, 500))
     const { user } = renderStart()
