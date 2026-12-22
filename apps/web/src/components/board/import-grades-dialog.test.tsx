@@ -76,6 +76,22 @@ describe('ImportGradesDialog', () => {
     )
   })
 
+  it('announces the new module when a line is given to another one that loses attempts', async () => {
+    const failedBefore: PlanModule['attempts'] = [{ attemptNo: 1, result: 'failed', grade: 5 }]
+    const { dialog, paste, user } = await open(
+      makePlan((module) =>
+        ['INF-101', 'MAT-101'].includes(module.code) ? { ...module, attempts: failedBefore } : module,
+      ),
+    )
+    paste('Modul\tNote\nGrundlagen der Programmierung\t1,3')
+    expect(dialog.getByRole('status')).toHaveTextContent('Grundlagen der Programmierung: 1 Versuch')
+    await user.selectOptions(dialog.getByLabelText('Modul für Zeile 2'), 'MAT-101')
+    expect(dialog.getByRole('status')).toHaveTextContent(/Bei 1 Modul.*Lineare Algebra.*1 Versuch/)
+    expect(dialog.getByRole('button', { name: '1 Ergebnis übernehmen' })).toHaveAccessibleDescription(
+      /Lineare Algebra/,
+    )
+  })
+
   it('warns about nothing when the import repeats what is entered', async () => {
     const { dialog, paste } = await open(
       makePlan((module) =>

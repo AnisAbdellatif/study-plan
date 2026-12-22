@@ -260,11 +260,9 @@ export function ImportGradesDialog({
             {t('importGrades.attemptsHint')}
           </p>
         ) : null}
-        <div className="text-sm text-amber-800 dark:text-amber-300">
-          {/* Always present, so screen readers hear the warning when a choice brings it up. */}
-          <p id={lossId} role="status">
-            {losses.length > 0 ? t('importGrades.overwrites', { count: losses.length }) : ''}
-          </p>
+        {/* Always present, so screen readers hear the warning when a choice brings it up or changes its modules. */}
+        <div id={lossId} role="status" className="text-sm text-amber-800 dark:text-amber-300">
+          {losses.length > 0 ? <p>{t('importGrades.overwrites', { count: losses.length })}</p> : null}
           {losses.length > 0 ? (
             <ul className="mt-1 list-disc space-y-0.5 pl-5">
               {losses.map(({ code, attempts, dates }) => (
