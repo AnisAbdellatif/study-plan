@@ -11,6 +11,8 @@ export interface GradeKeyStore {
   get(userId: string): Promise<GradeKeys | null>
   set(userId: string, keys: GradeKeys): Promise<void>
   remove(userId: string): Promise<void>
+  /** Removes the keys of every account. */
+  clear(): Promise<void>
 }
 
 export function memoryKeyStore(): GradeKeyStore {
@@ -22,6 +24,9 @@ export function memoryKeyStore(): GradeKeyStore {
     },
     remove: async (userId) => {
       keys.delete(userId)
+    },
+    clear: async () => {
+      keys.clear()
     },
   }
 }
@@ -45,47 +50,80 @@ export function browserKeyStore(): GradeKeyStore {
         request.onupgradeneeded = () => {
           request.result.createObjectStore(STORE)
         }
-        request.onsuccess = () => resolve(request.result)
-        request.onerror = () => reject(request.error)
+        request.onsuccess = () => {
+          const db = request.result
+          // The next call opens a new connection instead of using a closed one.
+          db.onclose = () => {
+            opening = null
+          }
+          db.onversionchange = () => {
+            db.close()
+            opening = null
+          }
+          resolve(db)
+        }
+        request.onerror = () => {
+          opening = null
+          reject(request.error)
+        }
       })
     }
     return opening
+  }
+  const begin = async (mode: IDBTransactionMode): Promise<IDBTransaction> => {
+    const db = await database()
+    try {
+      return db.transaction(STORE, mode)
+    } catch {
+      // The browser closed the connection without an event.
+      opening = null
+      return (await database()).transaction(STORE, mode)
+    }
   }
   const run = async <T>(
     mode: IDBTransactionMode,
     action: (store: IDBObjectStore) => IDBRequest<T>,
   ): Promise<T> => {
-    const db = await database()
+    const transaction = await begin(mode)
     return new Promise((resolve, reject) => {
-      const request = action(db.transaction(STORE, mode).objectStore(STORE))
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = () => reject(request.error)
+      const request = action(transaction.objectStore(STORE))
+      // A write only counts once the transaction is complete; it can still be aborted after the request succeeded.
+      transaction.oncomplete = () => resolve(request.result)
+      transaction.onabort = () => reject(transaction.error)
     })
   }
 
   return {
     async get(userId) {
+      // Memory only holds keys that could not be stored, so they are newer than a stored one.
+      const unstored = await fallback.get(userId)
+      if (unstored) return unstored
       try {
-        const stored = (await run('readonly', (store) => store.get(userId))) as GradeKeys | undefined
-        return stored ?? (await fallback.get(userId))
+        return ((await run('readonly', (store) => store.get(userId))) as GradeKeys | undefined) ?? null
       } catch {
-        return fallback.get(userId)
+        return null
       }
     },
     async set(userId, keys) {
       try {
         await run('readwrite', (store) => store.put(keys, userId))
+        await fallback.remove(userId)
       } catch {
         await fallback.set(userId, keys)
       }
     },
     async remove(userId) {
       await fallback.remove(userId)
-      try {
-        await run('readwrite', (store) => store.delete(userId))
-      } catch {
-        // Nothing was stored.
-      }
+      await run('readwrite', (store) => store.delete(userId))
+    },
+    async clear() {
+      await fallback.clear()
+      // Deleting the database, unlike opening it, leaves nothing behind for visitors who never had a key.
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(DATABASE)
+        request.onsuccess = () => resolve()
+        request.onerror = () => reject(request.error)
+      })
     },
   }
 }
@@ -95,6 +133,8 @@ export class GradeKeyring {
   readonly #store: GradeKeyStore
   readonly #iterations: number
   readonly #pending = new Map<string, Promise<void>>()
+  /** How often an account was forgotten, so a derivation started before that no longer stores its key. */
+  readonly #forgotten = new Map<string, number>()
 
   constructor(store: GradeKeyStore, options: { iterations?: number } = {}) {
     this.#store = store
@@ -106,28 +146,15 @@ export class GradeKeyring {
    * stays as the previous one, for grades encrypted before a password reset.
    */
   remember(password: string, userId: string): Promise<void> {
-    return this.#track(
-      userId,
-      (async () => {
-        const current = await deriveGradeKey(password, userId, this.#iterations)
-        const existing = await this.#store.get(userId)
-        await this.#store.set(userId, existing ? { current, previous: existing.current } : { current })
-      })(),
+    return this.#derive(password, userId, (current, existing) =>
+      existing ? { current, previous: existing.current } : { current },
     )
   }
 
   /** A password from before a reset, to read grades encrypted with it. The current key stays. */
   rememberPrevious(password: string, userId: string): Promise<void> {
-    return this.#track(
-      userId,
-      (async () => {
-        const previous = await deriveGradeKey(password, userId, this.#iterations)
-        const existing = await this.#store.get(userId)
-        await this.#store.set(
-          userId,
-          existing ? { current: existing.current, previous } : { current: previous },
-        )
-      })(),
+    return this.#derive(password, userId, (previous, existing) =>
+      existing ? { current: existing.current, previous } : { current: previous },
     )
   }
 
@@ -137,13 +164,35 @@ export class GradeKeyring {
     return this.#store.get(userId)
   }
 
-  /** On sign-out and account deletion: this device can no longer read the grades. */
+  /** On sign-out and account deletion: this device can no longer read the grades. Rejects if the key stays. */
   forget(userId: string): Promise<void> {
-    this.#pending.delete(userId)
+    this.#cancel(userId)
     return this.#store.remove(userId)
   }
 
-  #track(userId: string, task: Promise<void>): Promise<void> {
+  /** While nobody is signed in, no key may be left, whichever account it belongs to. */
+  forgetAll(): Promise<void> {
+    for (const userId of this.#pending.keys()) this.#cancel(userId)
+    return this.#store.clear()
+  }
+
+  #cancel(userId: string): void {
+    this.#pending.delete(userId)
+    this.#forgotten.set(userId, (this.#forgotten.get(userId) ?? 0) + 1)
+  }
+
+  #derive(
+    password: string,
+    userId: string,
+    merge: (derived: CryptoKey, existing: GradeKeys | null) => GradeKeys,
+  ): Promise<void> {
+    const forgotten = this.#forgotten.get(userId)
+    const task = (async () => {
+      const derived = await deriveGradeKey(password, userId, this.#iterations)
+      const existing = await this.#store.get(userId)
+      if (this.#forgotten.get(userId) !== forgotten) return
+      await this.#store.set(userId, merge(derived, existing))
+    })()
     this.#pending.set(userId, task)
     task
       .finally(() => {
