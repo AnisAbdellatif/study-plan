@@ -18,7 +18,7 @@ import { Button } from './components/ui/button.tsx'
 import { LoadingText } from './components/ui/spinner.tsx'
 import { useDocumentTitle } from './lib/use-document-title.ts'
 import { validateAdminSearch } from './routes/admin-tabs.ts'
-import { BoardPage } from './routes/board-page.tsx'
+import { BoardPage, validateBoardSearch } from './routes/board-page.tsx'
 import { LandingPage } from './routes/landing-page.tsx'
 import { validatePrintSearch } from './routes/print-options.ts'
 import { validateStartSearch } from './routes/start-methods.ts'
@@ -168,6 +168,7 @@ const boardRoute = createRoute({
   staticData: { title: 'plan' },
   getParentRoute: () => rootRoute,
   path: '/',
+  validateSearch: validateBoardSearch,
   component: BoardPage,
 })
 const startRoute = createRoute({

@@ -1,4 +1,10 @@
-import { addPlaceholder, createPlanFromPreset, setModuleResult, summarizePlan } from '@study-plan/shared'
+import {
+  addPlaceholder,
+  createPlanFromPreset,
+  type PlanSummary,
+  setModuleResult,
+  summarizePlan,
+} from '@study-plan/shared'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
@@ -53,5 +59,28 @@ describe('grade calculation card', () => {
     await user.click(within(card).getByRole('button', { name: 'Rechnung ansehen' }))
     const dialog = await screen.findByRole('dialog', { name: 'So wird dein Schnitt berechnet' })
     expect(within(dialog).getByText(/gewichteter Durchschnitt/)).toBeInTheDocument()
+  })
+})
+
+describe('overview for assistive technology', () => {
+  const plan = createPlanFromPreset(luhPreset, {
+    id: 'plan-test',
+    startTerm: { season: 'winter', year: 2026 },
+    now: new Date('2026-09-13T10:00:00Z'),
+  })
+
+  it('keeps the credit bar within its range', () => {
+    const summary: PlanSummary = {
+      ...summarizePlan(plan),
+      credits: { earned: 190, planned: 190, required: 180 },
+    }
+    render(<SummaryPanel plan={plan} summary={summary} />)
+    const bar = screen.getAllByRole('progressbar')[0]
+    expect(bar).toHaveAttribute('aria-valuenow', bar?.getAttribute('aria-valuemax') ?? '')
+  })
+
+  it('lets the keyboard scroll the areas', () => {
+    render(<SummaryPanel plan={plan} summary={summarizePlan(plan)} />)
+    expect(screen.getByRole('list', { name: 'Bereiche' })).toHaveAttribute('tabindex', '0')
   })
 })

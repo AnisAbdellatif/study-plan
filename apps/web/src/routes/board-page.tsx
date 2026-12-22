@@ -3,6 +3,7 @@ import {
   addCustomModule,
   addPlaceholder,
   analyzeWhatIf,
+  attemptEntries,
   type CustomModuleInput,
   chooseArea,
   choosePlaceholder,
@@ -21,6 +22,7 @@ import {
   PLACEHOLDER_PREFIX,
   type Plan,
   PlanError,
+  type PlanModule,
   planDeadlines,
   type RecognitionInput,
   removeCustomModule,
@@ -39,10 +41,12 @@ import {
   updateCustomModule,
   validatePlan,
 } from '@study-plan/shared'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { ChartNoAxesColumn, LayoutGrid, ListChecks, MessageCircle, Undo2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AccountSyncBanner } from '../components/account-sync.tsx'
+import { AccountButton } from '../components/account-button.tsx'
+import { AccountSyncBanner, useAccountSync } from '../components/account-sync.tsx'
 import { useAnnounce } from '../components/announcer.tsx'
 import { AppHeader } from '../components/app-header.tsx'
 import type { BoardActions } from '../components/board/board-actions.ts'
@@ -55,16 +59,20 @@ import { PlanInsights } from '../components/board/plan-insights.tsx'
 import { PlanOverview } from '../components/board/plan-overview.tsx'
 import { columnTitle, placeholderAreaName, SemesterBoard } from '../components/board/semester-board.tsx'
 import { SummaryPanel } from '../components/board/summary-panel.tsx'
+import { BrandMark } from '../components/brand-logo.tsx'
+import { LanguageMenu } from '../components/language-menu.tsx'
 import { SiteFooter } from '../components/site-footer.tsx'
 import { StorageNotice } from '../components/storage-notice.tsx'
 import { StudyAssistant } from '../components/study-assistant.tsx'
+import { ThemeToggle } from '../components/theme-toggle.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { ConfirmDialog, Dialog } from '../components/ui/dialog.tsx'
+import { Spinner } from '../components/ui/spinner.tsx'
 import i18n from '../i18n/index.ts'
 import { cn } from '../lib/cn.ts'
 import { useModuleDropMonitor, useSemesterDropMonitor } from '../lib/dnd.ts'
 import { calendarFilename, downloadFile } from '../lib/files.ts'
-import { formatGrade, newId } from '../lib/format.ts'
+import { formatGrade, formatLongDate, newId } from '../lib/format.ts'
 import { describeIssues } from '../lib/issues.ts'
 import { useMediaQuery } from '../lib/use-media-query.ts'
 import { usePrinting } from '../lib/use-printing.ts'
@@ -104,11 +112,76 @@ const MOBILE_TABS = [
 ] as const
 type MobileTab = (typeof MOBILE_TABS)[number]['id']
 
+/**
+ * The plan tab is the default and stays out of the address. An unknown value needs the explicit `undefined`: the
+ * router merges this over the raw search, so a missing key would let it through.
+ */
+export const validateBoardSearch = (search: Record<string, unknown>): { tab?: MobileTab | undefined } => {
+  const tab = MOBILE_TABS.find(({ id }) => id === search.tab)?.id
+  return { tab: tab === 'plan' ? undefined : tab }
+}
+
 export function BoardPage() {
   const { plan } = useGuestState()
+  const { state, user } = useAccountSync()
+  if (plan) return <Board plan={plan} />
+  // The account may hold a plan this browser doesn't have yet, so "you have no plan" would be wrong here.
+  if (user && (state.kind === 'loading' || state.kind === 'signed_out' || state.kind === 'error')) {
+    return <AccountPlanStatus failed={state.kind === 'error'} />
+  }
   // Visitors without a plan get the introduction; creating one starts at /start.
-  if (!plan) return <LandingPage />
-  return <Board plan={plan} />
+  return <LandingPage />
+}
+
+/** One element for loading and failed, so that the heading keeps the focus while another try runs. */
+function AccountPlanStatus({ failed }: { failed: boolean }) {
+  const { t } = useTranslation(['board', 'auth', 'common', 'landing'])
+  const { sync } = useAccountSync()
+  const heading = useRef<HTMLHeadingElement>(null)
+  return (
+    <>
+      <header className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 pt-4 sm:px-6 sm:pt-6">
+        <BrandMark />
+        <div className="flex items-center gap-1 sm:gap-2">
+          <LanguageMenu />
+          <ThemeToggle />
+          <AccountButton />
+        </div>
+      </header>
+      <main className="mx-auto max-w-md px-4 py-16 text-center">
+        <div role={failed ? 'alert' : 'status'} className="space-y-4">
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="flex items-center justify-center gap-3 text-xl font-semibold outline-none"
+          >
+            {failed ? null : <Spinner className="size-5 text-indigo-600 dark:text-indigo-400" />}
+            {failed ? t('storage.accountLoadFailed') : t('common:loading')}
+          </h1>
+          {failed ? (
+            <div className="flex flex-wrap items-center justify-center gap-4">
+              <Button
+                variant="primary"
+                onClick={() => {
+                  heading.current?.focus()
+                  // Not retry(): that saves the browser plan when the account was reached before, and there is none.
+                  void sync.resume()
+                }}
+              >
+                {t('auth:sync.banner.retry')}
+              </Button>
+              <Link
+                to="/start"
+                className="font-medium text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300"
+              >
+                {t('landing:nav.start')}
+              </Link>
+            </div>
+          ) : null}
+        </div>
+      </main>
+    </>
+  )
 }
 
 function describeAttempts(entries: readonly AttemptEntry[]): string {
@@ -124,6 +197,28 @@ function describeAttempts(entries: readonly AttemptEntry[]): string {
     case 'withdrawn':
       return i18n.t(`board:announce.${latest.kind}`)
   }
+}
+
+/** What saving the result dialog changed; it always submits the results, the exam date and the recognition together. */
+function describeResultChange(before: PlanModule, after: PlanModule): string {
+  const differ = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
+  const entries = attemptEntries(after)
+  const changes = [
+    ...(differ(attemptEntries(before), entries) ? [describeAttempts(entries)] : []),
+    ...(before.examDate === after.examDate
+      ? []
+      : [
+          after.examDate
+            ? i18n.t('board:announce.examDateSet', { date: formatLongDate(after.examDate) })
+            : i18n.t('board:announce.examDateRemoved'),
+        ]),
+    ...(differ(before.recognition, after.recognition)
+      ? [i18n.t(after.recognition ? 'board:announce.recognitionSaved' : 'board:announce.recognitionRemoved')]
+      : []),
+  ]
+  return changes.length > 0
+    ? `${after.name}: ${changes.join(', ')}`
+    : i18n.t('board:announce.customUpdated', { name: after.name })
 }
 
 /** A fresh placeholder id, known before the plan changes so the picker can open for it. */
@@ -144,7 +239,8 @@ function Board({ plan }: { plan: Plan }) {
   const [deleteCode, setDeleteCode] = useState<string | null>(null)
   const [view, setView] = useState<BoardView>(readBoardView)
   // Phones show one part of the page at a time, chosen in the bottom bar; wider screens show everything.
-  const [mobileTab, setMobileTab] = useState<MobileTab>('plan')
+  const { tab: mobileTab = 'plan' } = useSearch({ from: '/' })
+  const navigate = useNavigate()
   // One assistant at a time: inline in its tab on phones, in a dialog on wider screens.
   const wide = useMediaQuery('(min-width: 40rem)')
   const [assistantOpen, setAssistantOpen] = useState(false)
@@ -165,7 +261,10 @@ function Board({ plan }: { plan: Plan }) {
     [plan, language, currentIndex],
   )
   const whatIf = useMemo(() => analyzeWhatIf(plan, plan.targetGrade), [plan])
-  const requirements = useMemo(() => creditRequirements(plan).filter((item) => !item.passed), [plan])
+  const requirements = useMemo(
+    () => creditRequirements(plan, { currentSemesterIndex: currentIndex }).filter((item) => !item.passed),
+    [plan, currentIndex],
+  )
   const forecast = useMemo(
     () => graduationForecast(plan, { currentSemesterIndex: currentIndex }),
     [plan, currentIndex],
@@ -182,7 +281,8 @@ function Board({ plan }: { plan: Plan }) {
   useEffect(() => {
     if (selection.length === 0) return
     const cancel = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSelection([])
+      // The backlog search uses the first Escape to clear itself.
+      if (event.key === 'Escape' && !event.defaultPrevented) setSelection([])
     }
     window.addEventListener('keydown', cancel)
     return () => window.removeEventListener('keydown', cancel)
@@ -224,7 +324,10 @@ function Board({ plan }: { plan: Plan }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [canUndo, undoLast])
 
-  /** Applies a plan change; an outdated or invalid action is announced instead of breaking the page. */
+  /** The plan on which the last action failed: the message goes away with the next change. */
+  const [failure, setFailure] = useState<{ plan: Plan | null; count: number } | null>(null)
+
+  /** Applies a plan change; an outdated or invalid action is reported instead of breaking the page. */
   const apply = useCallback(
     (update: (current: Plan) => Plan): boolean => {
       const restoreFocus = keepFocus()
@@ -237,11 +340,11 @@ function Board({ plan }: { plan: Plan }) {
         return true
       } catch (error) {
         if (!(error instanceof PlanError)) throw error
-        announce(t('announce.actionFailed'))
+        setFailure((last) => ({ plan: store.getState().plan, count: (last?.count ?? 0) + 1 }))
         return false
       }
     },
-    [store, announce, t],
+    [store],
   )
 
   const move = useCallback(
@@ -405,6 +508,7 @@ function Board({ plan }: { plan: Plan }) {
     examDate: string | null,
     recognition: RecognitionInput | null,
   ) => {
+    const before = plan.modules.find((module) => module.code === code)
     const saved = apply((current) =>
       setRecognition(
         setExamDate(setModuleAttempts(current, code, entries), code, examDate),
@@ -414,7 +518,8 @@ function Board({ plan }: { plan: Plan }) {
     )
     if (!saved) return
     setGradingCode(null)
-    announce(`${moduleName(code)}: ${describeAttempts(entries)}`)
+    const after = store.getState().plan?.modules.find((module) => module.code === code)
+    if (before && after) announce(describeResultChange(before, after))
   }
 
   const changeTarget = (grade: number | null) => {
@@ -535,7 +640,7 @@ function Board({ plan }: { plan: Plan }) {
                     : undefined
                 }
                 onClick={() => {
-                  setMobileTab(id)
+                  void navigate({ to: '/', search: id === 'plan' ? {} : { tab: id }, replace: true })
                   window.scrollTo({ top: 0 })
                 }}
                 className={cn(
@@ -581,46 +686,68 @@ function Board({ plan }: { plan: Plan }) {
         onSave={saveResult}
         onClose={() => setGradingCode(null)}
       />
-      {canUndo ? (
-        <div className="fixed bottom-24 left-4 z-40 print:hidden sm:bottom-6 sm:left-6">
+      {/* Always mounted: open dialogs hide the rest of the page from screen readers, but not live regions. */}
+      <div
+        aria-live="assertive"
+        className="pointer-events-none fixed inset-x-4 top-4 z-60 mx-auto max-w-md print:hidden"
+      >
+        {failure !== null && failure.plan === plan ? (
+          <p
+            key={failure.count}
+            role="alert"
+            className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-900 shadow-lg ring-1 ring-red-200 dark:bg-red-950 dark:text-red-100 dark:ring-red-900"
+          >
+            {t('announce.actionFailed')}
+          </p>
+        ) : null}
+      </div>
+      {/* One stack, so undo and the selection never cover each other. It floats above the phone navigation and the
+          assistant button, and makes room for the question box in the assistant's tab. */}
+      <div
+        className={cn(
+          'pointer-events-none fixed inset-x-4 bottom-24 z-40 flex flex-col items-start gap-2 *:pointer-events-auto sm:inset-x-6 sm:bottom-20 sm:items-end print:hidden',
+          mobileTab === 'assistant' && 'max-sm:hidden',
+        )}
+      >
+        {canUndo ? (
           <Button variant="secondary" className="shadow-lg" onClick={undoLast}>
             <Undo2 aria-hidden className="size-4" />
             {t('undo.button')}
           </Button>
-        </div>
-      ) : null}
-      {activeSelection.length > 0 ? (
-        // Floats above the phone navigation and the assistant button; Esc cancels as well.
-        <section
-          aria-label={t('selection.label')}
-          className="fixed inset-x-4 bottom-24 z-40 mx-auto flex max-w-md flex-wrap items-center gap-2 rounded-xl bg-white p-3 shadow-lg ring-1 ring-zinc-200 sm:bottom-20 print:hidden dark:bg-zinc-900 dark:ring-zinc-800"
-        >
-          {/* Phones give the text its own row and the buttons the next; wider screens keep one row. */}
-          <p className="min-w-0 basis-full text-sm sm:basis-0 sm:flex-1" role="status">
-            <span className="font-medium">{t('selection.count', { count: activeSelection.length })}</span>
-            <span className="block text-xs text-zinc-600 dark:text-zinc-400">
-              {activeSelection.length < 2 ? t('selection.hintMore') : t('selection.hint')}
-            </span>
-          </p>
-          <Button size="sm" className="ml-auto sm:ml-0" onClick={() => setSelection([])}>
-            {t('selection.cancel')}
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={activeSelection.length < 2}
-            onClick={() => {
-              const count = activeSelection.length
-              if (apply((current) => groupModuleCodes(current, activeSelection))) {
-                announce(t('announce.grouped', { count }))
-                setSelection([])
-              }
-            }}
+        ) : null}
+        {activeSelection.length > 0 ? (
+          // Esc cancels as well.
+          <section
+            aria-label={t('selection.label')}
+            className="mx-auto flex w-full max-w-md flex-wrap items-center gap-2 rounded-xl bg-white p-3 shadow-lg ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800"
           >
-            {t('selection.group')}
-          </Button>
-        </section>
-      ) : null}
+            {/* Phones give the text its own row and the buttons the next; wider screens keep one row. */}
+            <p className="min-w-0 basis-full text-sm sm:basis-0 sm:flex-1" role="status">
+              <span className="font-medium">{t('selection.count', { count: activeSelection.length })}</span>
+              <span className="block text-xs text-zinc-600 dark:text-zinc-400">
+                {activeSelection.length < 2 ? t('selection.hintMore') : t('selection.hint')}
+              </span>
+            </p>
+            <Button size="sm" className="ml-auto sm:ml-0" onClick={() => setSelection([])}>
+              {t('selection.cancel')}
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={activeSelection.length < 2}
+              onClick={() => {
+                const count = activeSelection.length
+                if (apply((current) => groupModuleCodes(current, activeSelection))) {
+                  announce(t('announce.grouped', { count }))
+                  setSelection([])
+                }
+              }}
+            >
+              {t('selection.group')}
+            </Button>
+          </section>
+        ) : null}
+      </div>
       {wide ? (
         <Button
           variant="primary"

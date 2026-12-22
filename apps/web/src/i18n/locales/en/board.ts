@@ -122,6 +122,7 @@ export const board = {
       'Answers are not binding and may contain mistakes. The examination regulations and module handbook are authoritative.',
   },
   storage: {
+    accountLoadFailed: "Your plan couldn't be loaded from your account just now.",
     goneFromAccount:
       'This plan was deleted from your account, for example on another device. It is now only in this browser. You can save it to your account again or export it as a file.',
     unreadable:
@@ -173,7 +174,7 @@ export const board = {
   overview: {
     title: '{{degree}} {{programme}}',
     subtitle: '{{university}} · {{poVersion}} · starting {{term}}',
-    semester: 'Semester {{number}}',
+    semester: 'Subject semester {{number}}',
     placeholder: 'Elective module',
     credits: '{{credits}} {{label}}',
     legend: 'Areas',
@@ -364,7 +365,7 @@ export const board = {
     durationValue_one: '{{count}} semester',
     durationValue_other: '{{count}} semesters',
     sws: 'Weekly contact hours',
-    swsValue: '{{sws}} SWS',
+    swsValue: '{{sws}} h/week',
     courses: 'Courses',
     workload: 'Workload',
     totalHours: 'Total: {{hours}} h',
@@ -424,6 +425,7 @@ export const board = {
       groupAverage: 'Average {{mean}}',
       noGradeInGroup: 'You haven’t passed a graded exam in this area yet.',
       roundedInto: 'This area enters the next step with {{grade}}.',
+      roundedRoot: 'This average is first rounded to {{grade}}.',
       otherModules_one: '{{count}} more module doesn’t count (yet)',
       otherModules_other: '{{count}} more modules don’t count (yet)',
       combineHeadingRoot: 'How the final grade comes together',
@@ -543,7 +545,7 @@ export const board = {
     afterLastSemester: 'According to your plan, you reach {{credits}} only after the last semester.',
     atStartOf:
       'According to your plan, you reach {{credits}} at the start of semester {{number}} ({{term}}).',
-    plannedIn: "It's planned for semester {{number}} ({{term}}).",
+    plannedIn: 'Planned for semester {{number}} ({{term}}).',
     alsoNeeded: 'Also required: {{list}}.',
     or: ' or ',
   },
@@ -587,6 +589,10 @@ export const board = {
     registered: 'marked as registered',
     absent: 'marked as absent',
     withdrawn: 'withdrawal entered',
+    examDateSet: 'exam date {{date}} entered',
+    examDateRemoved: 'exam date removed',
+    recognitionSaved: 'recognition saved',
+    recognitionRemoved: 'recognition removed',
     placeholderAdded: 'Placeholder for {{area}} added to {{column}}',
     placeholderMoved: 'Placeholder for {{area}} moved to {{column}}',
     placeholderRemoved: 'Placeholder for {{area}} removed',

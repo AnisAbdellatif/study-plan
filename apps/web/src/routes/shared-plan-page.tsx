@@ -8,10 +8,11 @@ import {
   summarizePlan,
 } from '@study-plan/shared'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatDateTime, useAccountSync } from '../components/account-sync.tsx'
 import { ModuleDetailsDialog } from '../components/board/module-details-dialog.tsx'
+import { areaMark, areaOf, moduleGroupInfos } from '../components/board/plan-overview-labels.ts'
 import { Button } from '../components/ui/button.tsx'
 import { ConfirmDialog } from '../components/ui/dialog.tsx'
 import { Spinner } from '../components/ui/spinner.tsx'
@@ -28,17 +29,20 @@ type LoadState =
   | { kind: 'ready'; response: SharedPlanResponse; plan: Plan }
 
 function SharedPlanView({ response, plan }: { response: SharedPlanResponse; plan: Plan }) {
-  const { t } = useTranslation('sharedPlan')
+  const { t } = useTranslation(['sharedPlan', 'board'])
   const locale = currentLocale()
   const store = useGuestStore()
   const navigate = useNavigate()
   const { plan: localPlan } = useGuestState()
-  const { sync } = useAccountSync()
+  const { sync, state, user, sessionPending } = useAccountSync()
+  // A plan adopted before the account's plan arrived would be saved over it, or be replaced by it, without asking.
+  const connecting = user !== null && (state.kind === 'loading' || state.kind === 'signed_out')
   const [confirm, setConfirm] = useState(false)
   const [detailsCode, setDetailsCode] = useState<string | null>(null)
   const summary = useMemo(() => summarizePlan(plan), [plan])
   const names = new Map(plan.modules.map((module) => [module.code, module]))
   const estimates = useMemo(() => placeholderCredits(plan), [plan])
+  const groups = useMemo(() => moduleGroupInfos(plan), [plan])
   const areaNames = new Map(plan.areas.map((area) => [area.id, area.name]))
   const placeholderAreas = new Map((plan.placeholders ?? []).map((item) => [item.id, item.areaId]))
   const label = plan.preset.creditLabel
@@ -85,7 +89,13 @@ function SharedPlanView({ response, plan }: { response: SharedPlanResponse; plan
           </p>
         </div>
         <div className="flex flex-col items-end gap-1 print:hidden">
-          <Button variant="primary" onClick={() => (localPlan ? setConfirm(true) : adopt())}>
+          <Button
+            variant="primary"
+            disabled={sessionPending}
+            loading={connecting}
+            // A linked account plan can be missing here, e.g. when loading it failed; adopting still overwrites it.
+            onClick={() => (localPlan || sync.linkedPlanId() ? setConfirm(true) : adopt())}
+          >
             {t('adopt')}
           </Button>
         </div>
@@ -99,6 +109,9 @@ function SharedPlanView({ response, plan }: { response: SharedPlanResponse; plan
                 aria-hidden
                 className={cn('size-2.5 shrink-0 rounded-full', areaTone(plan, area.id).dot)}
               />
+              <span aria-hidden className="font-semibold">
+                {areaMark(plan, area.id)}
+              </span>
               {area.name}
             </li>
           ))}
@@ -152,7 +165,7 @@ function SharedPlanView({ response, plan }: { response: SharedPlanResponse; plan
                       <span className="block text-xs text-zinc-500 dark:text-zinc-400">
                         {t('placeholder')}
                       </span>
-                      <span className="block leading-snug font-medium">
+                      <span className="block leading-snug font-medium break-words hyphens-auto">
                         {areaNames.get(areaId) ?? areaId}
                       </span>
                       <span className="text-xs text-zinc-600 dark:text-zinc-400">
@@ -165,6 +178,8 @@ function SharedPlanView({ response, plan }: { response: SharedPlanResponse; plan
                 const category = module?.custom ? t('custom') : module?.category
                 // Same area colours as the board, so a shared plan reads like the owner's.
                 const tone = moduleTone(plan, code)
+                const area = areaOf(plan, code)
+                const group = groups.get(code)
                 return (
                   <li
                     key={code}
@@ -183,12 +198,32 @@ function SharedPlanView({ response, plan }: { response: SharedPlanResponse; plan
                       onClick={() => setDetailsCode(code)}
                       className="block w-full rounded-lg px-2.5 py-2 text-left hover:bg-white/40 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:hover:bg-white/5"
                     >
-                      <span className="block leading-snug font-medium">{module?.name ?? code}</span>
+                      <span className="block leading-snug font-medium break-words hyphens-auto">
+                        {module?.name ?? code}
+                      </span>
                       <span className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-400">
+                        {area ? (
+                          <span>
+                            <span aria-hidden className="font-semibold">
+                              {areaMark(plan, area.id)}
+                            </span>
+                            <span className="sr-only">{area.name}</span>
+                          </span>
+                        ) : null}
                         <span>
                           {formatCredits(module?.credits ?? 0)} {label}
                           {category ? ` · ${category}` : ''}
+                          {module?.selfStudy ? ` · ${t('board:card.selfStudyShort')}` : ''}
                         </span>
+                        {group ? (
+                          <span className="font-medium">
+                            {t('board:card.group', {
+                              size: group.size,
+                              credits: formatCredits(group.credits),
+                              label,
+                            })}
+                          </span>
+                        ) : null}
                       </span>
                     </button>
                   </li>
@@ -220,10 +255,12 @@ function SharedPlanView({ response, plan }: { response: SharedPlanResponse; plan
 }
 
 export function SharedPlanPage() {
-  const { t } = useTranslation('sharedPlan')
+  const { t } = useTranslation(['sharedPlan', 'auth'])
   const params = useParams({ strict: false }) as { token?: string }
   const token = params.token ?? ''
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
+  const [attempt, setAttempt] = useState(0)
+  const heading = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
     const meta = document.createElement('meta')
@@ -233,6 +270,7 @@ export function SharedPlanPage() {
     return () => meta.remove()
   }, [])
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt loads the same link again
   useEffect(() => {
     let cancelled = false
     setState({ kind: 'loading' })
@@ -254,28 +292,47 @@ export function SharedPlanPage() {
     return () => {
       cancelled = true
     }
-  }, [token])
+  }, [token, attempt])
 
   if (state.kind === 'ready') return <SharedPlanView response={state.response} plan={state.plan} />
 
   return (
     <main className="mx-auto flex min-h-[70dvh] max-w-md flex-col justify-center px-4 py-10">
-      <h1 className="flex items-center gap-3 text-2xl font-semibold" aria-busy={state.kind === 'loading'}>
+      <h1
+        ref={heading}
+        tabIndex={-1}
+        className="flex items-center gap-3 text-2xl font-semibold outline-none"
+        aria-busy={state.kind === 'loading'}
+      >
         {state.kind === 'loading' ? (
           <Spinner className="size-6 text-indigo-600 dark:text-indigo-400" />
         ) : null}
         {state.kind === 'loading' ? t('loading') : t('unavailable')}
       </h1>
       {state.kind === 'error' ? (
-        <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-          {state.notFound ? t('notFound') : t('loadFailed')}{' '}
-          <Link
-            to="/start"
-            className="font-medium text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300"
-          >
-            {t('createOwn')}
-          </Link>
-        </p>
+        <>
+          <p role="alert" className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+            {state.notFound ? t('notFound') : t('loadFailed')}{' '}
+            <Link
+              to="/start"
+              className="font-medium text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300"
+            >
+              {t('createOwn')}
+            </Link>
+          </p>
+          {state.notFound ? null : (
+            <Button
+              className="mt-4 self-start"
+              onClick={() => {
+                // The button goes away while the next try runs.
+                heading.current?.focus()
+                setAttempt((current) => current + 1)
+              }}
+            >
+              {t('auth:sync.banner.retry')}
+            </Button>
+          )}
+        </>
       ) : null}
     </main>
   )
