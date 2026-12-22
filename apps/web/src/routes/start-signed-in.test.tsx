@@ -70,7 +70,7 @@ describe('sign-in link on the start page', () => {
 })
 
 describe('a plan that is saved in the account', () => {
-  const createExample = async () => {
+  const createExample = async (whileAsking = () => {}) => {
     session.signedIn = true
     session.pending = false
     sync.mustSaveFirst = () => true
@@ -80,6 +80,7 @@ describe('a plan that is saved in the account', () => {
     await user.click(await screen.findByRole('button', { name: 'Mit Beispiel ausprobieren' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Neuen Plan öffnen?' })
     expect(dialog).toHaveTextContent('Dein bisheriger Plan bleibt samt Noten in deinem Konto gespeichert.')
+    whileAsking()
     await user.click(within(dialog).getByRole('button', { name: 'Neuen Plan öffnen' }))
     return store
   }
@@ -99,6 +100,15 @@ describe('a plan that is saved in the account', () => {
     sync.startNewPlan = async () => false
     const store = await createExample()
     // The programme list can't load in this test and has its own alert.
+    expect(await screen.findByText(/Dein bisheriger Plan ist unverändert\./)).toHaveAttribute('role', 'alert')
+    expect(store.getState().plan?.id).toBe('linked')
+  })
+
+  it('stays open when the account refused it after the dialog said it stays there', async () => {
+    sync.startNewPlan = async () => false
+    const store = await createExample(() => {
+      sync.mustSaveFirst = () => false
+    })
     expect(await screen.findByText(/Dein bisheriger Plan ist unverändert\./)).toHaveAttribute('role', 'alert')
     expect(store.getState().plan?.id).toBe('linked')
   })

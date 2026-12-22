@@ -47,9 +47,9 @@ export function useImportPlan(): { open: () => void; element: ReactNode } {
     details?: string
   } | null>(null)
 
-  const apply = async (next: Plan) => {
+  const apply = async (next: Plan, saveFirst: boolean) => {
     setPending(null)
-    if (await openPlan(next)) announce(t('importPlan.announced', { name: next.name }))
+    if (await openPlan(next, saveFirst)) announce(t('importPlan.announced', { name: next.name }))
     else setError({ reason: 'open_failed' })
   }
 
@@ -90,7 +90,7 @@ export function useImportPlan(): { open: () => void; element: ReactNode } {
     const linked = isLinked()
     if (current || linked || gradesLost)
       setPending({ plan: next, replaces: current?.id ?? null, linked, gradesLost })
-    else await apply(next)
+    else await apply(next, false)
   }
 
   const element = (
@@ -134,7 +134,7 @@ export function useImportPlan(): { open: () => void; element: ReactNode } {
         )}
         destructive={!pending?.linked}
         onConfirm={() => {
-          if (pending) void apply(pending.plan)
+          if (pending) void apply(pending.plan, pending.linked)
         }}
       />
       <Dialog

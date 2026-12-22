@@ -159,12 +159,12 @@ export function StartPage() {
     return preset && createPlanFromPreset(preset, { id: newId(), startTerm, now })
   }
 
-  const run = async (action: Pending) => {
+  const run = async (action: Pending, saveFirst = false) => {
     const next = newPlan(action)
     if (!next) return
     setFailed(null)
     setOpening(action)
-    const opened = await openPlan(next)
+    const opened = await openPlan(next, saveFirst)
     setOpening(null)
     if (!opened) setFailed(action)
     else if (action === 'programme') extraction.finish()
@@ -359,7 +359,7 @@ export function StartPage() {
           if (!next) setPending(null)
         }}
         onConfirm={() => {
-          if (pending) void run(pending)
+          if (pending) void run(pending, replaceKind === 'replaceLinked')
         }}
       />
     </main>

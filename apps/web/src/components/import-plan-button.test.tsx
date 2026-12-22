@@ -90,12 +90,13 @@ describe('importing a plan file', () => {
     expect(store.getState().plan?.name).toBe('Anderer Tab')
   })
 
-  const importOverLinked = async () => {
+  const importOverLinked = async (whileAsking = () => {}) => {
     account.mustSaveFirst = () => true
     const view = renderImport(plan('p1', 'Im Konto'))
     view.pick(fileOf(createGuestDocument(plan('p2', 'Datei'))))
     const dialog = await screen.findByRole('alertdialog', { name: 'Neuen Plan öffnen?' })
     expect(dialog).toHaveTextContent('Dein bisheriger Plan bleibt samt Noten in deinem Konto gespeichert.')
+    whileAsking()
     await view.user.click(within(dialog).getByRole('button', { name: 'Neuen Plan öffnen' }))
     return view.store
   }
@@ -119,6 +120,15 @@ describe('importing a plan file', () => {
     account.startNewPlan = async () => false
     const store = await importOverLinked()
     expect(await screen.findByRole('dialog', { name: 'Import fehlgeschlagen' })).toHaveTextContent(reason)
+    expect(store.getState().plan?.name).toBe('Im Konto')
+  })
+
+  it('keeps a plan that the account refused after the dialog said it stays there', async () => {
+    account.startNewPlan = async () => false
+    const store = await importOverLinked(() => {
+      account.mustSaveFirst = () => false
+    })
+    expect(await screen.findByRole('dialog', { name: 'Import fehlgeschlagen' })).toBeInTheDocument()
     expect(store.getState().plan?.name).toBe('Im Konto')
   })
 
