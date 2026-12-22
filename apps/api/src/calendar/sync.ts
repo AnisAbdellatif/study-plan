@@ -14,6 +14,7 @@ import {
   withSubjectColors,
 } from '@study-plan/shared'
 import { and, asc, eq, isNull, lt, or, sql } from 'drizzle-orm'
+import { purgeChatUsage } from '../chat/settings.ts'
 import type { Config } from '../config.ts'
 import type { Database } from '../db/connection.ts'
 import { calendar, calendarSource, user } from '../db/schema.ts'
@@ -308,12 +309,13 @@ export interface CalendarRun {
   failed: number
 }
 
-/** Fetches every source that is due, oldest first. */
+/** Fetches every source that is due, oldest first. As the most regular job it also clears old chat counters. */
 export async function runCalendarSync(
   dependencies: CalendarDependencies,
   now: Date = new Date(),
 ): Promise<CalendarRun> {
   const { db, config } = dependencies
+  await purgeChatUsage(db, now)
   const refreshMs = config.calendar.refreshMinutes * 60_000
   // Same wait as waitAfter, so links in failure backoff are not picked and cannot crowd out due ones.
   const dueBefore = sql`${now.toISOString()}::timestamptz - interval '1 millisecond' * (${refreshMs}::bigint * least(1 + ${calendarSource.failures}, 6))`
