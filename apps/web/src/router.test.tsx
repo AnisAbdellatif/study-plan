@@ -1,0 +1,70 @@
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import i18n from './i18n/index.ts'
+import { createAppRouter } from './router.tsx'
+import { createGuestStore, GuestStoreContext } from './store/guest-store.ts'
+
+vi.mock('./legal/impressum-page.tsx', () => ({
+  ImpressumPage: () => {
+    throw new Error('broken page')
+  },
+}))
+
+function renderAt(path: string) {
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }))
+  render(
+    <GuestStoreContext.Provider value={createGuestStore(window.localStorage)}>
+      <RouterProvider router={router} />
+    </GuestStoreContext.Provider>,
+  )
+  return { router, user: userEvent.setup() }
+}
+
+describe('focus after a page change', () => {
+  it('moves to the heading of the new page, but not on the first load or for a new hash', async () => {
+    // jsdom has no scrollIntoView, which the router calls for a hash.
+    Element.prototype.scrollIntoView = vi.fn()
+    const { router, user } = renderAt('/privacy')
+    await screen.findByRole('heading', { level: 1, name: 'Datenschutzerklärung' })
+    expect(document.body).toHaveFocus()
+
+    await act(() => router.navigate({ to: '/privacy', hash: 'website' }))
+    expect(document.body).toHaveFocus()
+
+    await user.click(screen.getByRole('link', { name: 'Kontakt' }))
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Kontakt' })
+    await waitFor(() => expect(heading).toHaveFocus())
+  })
+
+  it('waits for a page whose messages are still loading', async () => {
+    const { user } = renderAt('/privacy')
+    await screen.findByRole('heading', { level: 1, name: 'Datenschutzerklärung' })
+    i18n.removeResourceBundle('de', 'contact')
+    delete i18n.services.backendConnector.state['de|contact']
+
+    await user.click(screen.getByRole('link', { name: 'Kontakt' }))
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Kontakt' })
+    await waitFor(() => expect(heading).toHaveFocus())
+  })
+
+  it('stays where it is when only the search changes', async () => {
+    const { router } = renderAt('/start')
+    const tab = await screen.findByRole('tab', { selected: true })
+    act(() => tab.focus())
+    await act(() => router.navigate({ to: '/start', search: { method: 'file' } as never }))
+    expect(screen.getByRole('heading', { level: 1 })).not.toHaveFocus()
+  })
+})
+
+describe('a page that fails', () => {
+  it('still gives the skip link a target', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { user } = renderAt('/legal-notice')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Etwas ist schiefgelaufen')
+    await user.click(screen.getByRole('link', { name: 'Zum Inhalt springen' }))
+    expect(screen.getByRole('main')).toHaveFocus()
+    expect(screen.getByRole('main')).toContainElement(screen.getByRole('alert'))
+  })
+})
