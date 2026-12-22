@@ -74,7 +74,8 @@ ssh:
   port: <%= ENV.fetch("SP_SSH_PORT", "22") %>
 
 # Container logs are rotated at 3 x 10 MB, so they don't grow forever. The app logs no IP addresses and the host's
-# Caddy must write no access log, as the privacy policy states; update the policy if either changes.
+# Caddy must write no access log, as the privacy policy states; update the policy if either changes. kamal-proxy does
+# log every request with the visitor's address, path and query string, and has no option to leave them out.
 logging:
   driver: json-file
   options:

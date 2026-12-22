@@ -62,7 +62,7 @@ Before publishing:
 
 1. Set the operator details above and check both legal pages. They are a starting point, not legal advice.
 2. Conclude data processing agreements (Art. 28 DSGVO) with the hosting provider and the mail provider.
-3. The Datenschutzerklärung states that no access logs with IP addresses are kept: the host's Caddy writes no access log and the API logs no IP addresses. If you add access logging (in Caddy, a reverse proxy in front of it, or the API), update the policy.
+3. The Datenschutzerklärung states that no access logs with IP addresses are kept: the host's Caddy writes no access log and the API logs no IP addresses. This does not hold for kamal-proxy: it logs every request with the visitor's IP address, path and query string to its container log and has no option to turn that off, so settle this before publishing. If you add access logging (in Caddy, a reverse proxy in front of it, or the API), update the policy.
 
 ## Deployment
 
