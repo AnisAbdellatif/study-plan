@@ -1453,6 +1453,13 @@ describe('reminders', () => {
     await runReminders({ db: connection.db, mailer, config }, new Date('2027-03-20T08:00:00Z'))
     expect(await connection.db.select().from(reminderDelivery)).toEqual([])
   })
+
+  it('clears chat counters older than a week, also when the calendar sync is off', async () => {
+    const [account] = await connection.db.select({ id: userTable.id }).from(userTable).limit(1)
+    await connection.db.insert(chatUsage).values({ userId: account?.id ?? '', day: '2027-03-01', count: 3 })
+    await runReminders({ db: connection.db, mailer, config }, new Date('2027-03-20T08:00:00Z'))
+    expect(await connection.db.select().from(chatUsage).where(eq(chatUsage.day, '2027-03-01'))).toEqual([])
+  })
 })
 
 describe('admin', () => {

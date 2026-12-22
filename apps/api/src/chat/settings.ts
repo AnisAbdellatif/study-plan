@@ -78,7 +78,7 @@ export async function hasUnlimitedChat(db: Database, userId: string): Promise<bo
   return row.unlimitedChat || row.role === 'admin' || row.role === 'superadmin'
 }
 
-/** Deletes every account's counters older than a week. Runs with each message and with the calendar sync. */
+/** Deletes every account's counters older than a week. Runs with each message, the calendar sync and the reminders. */
 export async function purgeChatUsage(db: Database, now = new Date()): Promise<void> {
   const cutoff = berlinDate(new Date(now.getTime() - USAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000))
   await db.delete(chatUsage).where(lt(chatUsage.day, cutoff))

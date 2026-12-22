@@ -7,6 +7,7 @@ import {
   REMINDER_LEAD_DAYS,
 } from '@study-plan/shared'
 import { and, eq, inArray, lt, sql } from 'drizzle-orm'
+import { purgeChatUsage } from './chat/settings.ts'
 import type { Config } from './config.ts'
 import type { Database } from './db/connection.ts'
 import { notificationSetting, plan, reminderDelivery, user } from './db/schema.ts'
@@ -79,6 +80,8 @@ export async function runReminders(
   now: Date = new Date(),
 ): Promise<ReminderRun> {
   const today = berlinDate(now)
+  // Also here, because the calendar sync that clears old chat counters can be switched off.
+  await purgeChatUsage(db, now)
   await db
     .delete(reminderDelivery)
     .where(lt(reminderDelivery.eventDate, addDays(today, -DELIVERY_RETENTION_DAYS)))
