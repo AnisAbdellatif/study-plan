@@ -79,7 +79,7 @@ describe('OpenRouter client', () => {
       model: 'anthropic/claude-haiku-4.5',
       max_tokens: 500,
       temperature: 0.2,
-      provider: { data_collection: 'deny' },
+      provider: { data_collection: 'deny', zdr: true },
       tools: [{ type: 'function', function: { name: 'get_module', description: 'One module' } }],
     })
     expect(body.messages[2]).toEqual({
@@ -94,6 +94,7 @@ describe('OpenRouter client', () => {
     [429, 'rate_limited'],
     [401, 'rejected'],
     [402, 'rejected'],
+    [404, 'unavailable'],
     [503, 'unavailable'],
   ] as const)('maps HTTP %i to %s', async (status, kind) => {
     const fetch = fakeFetch(() => json({ error: { message: 'nope' } }, status))
@@ -103,6 +104,53 @@ describe('OpenRouter client', () => {
       .catch((caught) => caught)
     expect(error).toBeInstanceOf(LlmError)
     expect(error).toMatchObject({ kind, status })
+  })
+
+  it('keeps the tools but forbids calling them', async () => {
+    const fetch = fakeFetch(() => json({ choices: [{ message: { content: 'Hi' } }] }))
+    const client = createOpenRouterClient({ apiKey: 'k', model: 'm', fetch: fetch.impl })
+    await client.complete({
+      messages: [{ role: 'user', content: 'x' }],
+      tools: [{ name: 'get_module', description: 'One module', parameters: { type: 'object' } }],
+      toolChoice: 'none',
+    })
+    const body = JSON.parse(String(fetch.calls[0]?.init.body))
+    expect(body.tool_choice).toBe('none')
+    expect(body.tools).toHaveLength(1)
+  })
+
+  it.each([
+    ['an error instead of choices', { error: { code: 429, message: 'slow down' } }, 'rate_limited'],
+    ['an error without a code', { error: { message: 'broken' } }, 'unavailable'],
+    [
+      'a choice that failed halfway',
+      {
+        choices: [
+          { finish_reason: 'error', error: { code: 502, message: 'gone' }, message: { content: 'Das Mo' } },
+        ],
+      },
+      'unavailable',
+    ],
+  ])('recognises %s in a 200 answer', async (_, body, kind) => {
+    const client = createOpenRouterClient({
+      apiKey: 'k',
+      model: 'm',
+      fetch: fakeFetch(() => json(body)).impl,
+    })
+    await expect(client.complete({ messages: [{ role: 'user', content: 'x' }] })).rejects.toMatchObject({
+      kind,
+    })
+  })
+
+  it.each([
+    [new DOMException('timed out', 'TimeoutError'), 'timeout'],
+    [new TypeError('terminated'), 'unavailable'],
+  ])('reports an answer that breaks off: %s', async (failure, kind) => {
+    const cut = new Response(new ReadableStream({ pull: (controller) => controller.error(failure) }))
+    const client = createOpenRouterClient({ apiKey: 'k', model: 'm', fetch: fakeFetch(() => cut).impl })
+    await expect(client.complete({ messages: [{ role: 'user', content: 'x' }] })).rejects.toMatchObject({
+      kind,
+    })
   })
 
   it('reports unexpected answers and network failures', async () => {

@@ -29,6 +29,8 @@ export interface LlmRequest {
   model?: string
   messages: LlmMessage[]
   tools?: LlmToolDefinition[]
+  /** "none" keeps the tools described, as earlier tool calls need them, but asks for an answer without a call. */
+  toolChoice?: 'none'
   maxTokens?: number
   temperature?: number
   signal?: AbortSignal
