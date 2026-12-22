@@ -3,7 +3,7 @@ import { and, count, countDistinct, desc, eq, gt, ilike, inArray, isNull, lt, ma
 import { type Context, Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import { z } from 'zod'
-import type { Auth } from '../auth.ts'
+import { type Auth, forwardCookies } from '../auth.ts'
 import {
   type ChatSettings,
   chatDailyLimitSchema,
@@ -41,18 +41,22 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const AUDIT_RETENTION_DAYS = 365
 const USER_PAGE_SIZE = 25
 /** Must match the web app, see VERIFIED_CALLBACK in apps/web/src/routes/auth-pages.tsx. */
-const VERIFIED_CALLBACK = '/account?verified=1'
+const VERIFIED_CALLBACK = '/sign-in?verified=1'
 
 type AdminAction = (typeof adminAuditLog.action.enumValues)[number]
 
 /**
- * Admin access for verified accounts with the admin or superadmin role. The role is read from the database on
- * every request, so revoking it takes effect immediately. Everyone else, signed in or not, gets the same 404 as
+ * Admin access for verified accounts with the admin or superadmin role. Session and role are read from the
+ * database on every request, so revoking either takes effect immediately. Everyone else, signed in or not, gets the same 404 as
  * an unknown route, so the dashboard's existence is not advertised.
  */
 export function requireAdmin(auth: Auth, db: Database) {
   return createMiddleware<AppEnv>(async (c, next) => {
-    const current = await auth.api.getSession({ headers: c.req.raw.headers })
+    const { headers, response: current } = await auth.api.getSession({
+      headers: c.req.raw.headers,
+      query: { disableCookieCache: true },
+      returnHeaders: true,
+    })
     if (!current) return c.json({ error: 'not_found' }, 404)
     const [row] = await db.select({ role: user.role }).from(user).where(eq(user.id, current.user.id))
     if (!isAdminRole(row?.role)) return c.json({ error: 'not_found' }, 404)
@@ -60,6 +64,7 @@ export function requireAdmin(auth: Auth, db: Database) {
     if (row.role !== 'superadmin' && !current.user.emailVerified) return c.json({ error: 'not_found' }, 404)
     c.set('user', { id: current.user.id, email: current.user.email, name: current.user.name })
     c.set('adminRole', row.role)
+    forwardCookies(c, headers)
     await next()
   })
 }
@@ -126,11 +131,12 @@ export function adminRoutes(
 ) {
   const routes = new Hono<AppEnv>()
 
-  const audit = async (c: Context<AppEnv>, action: AdminAction, targetUserId: string) => {
-    await db
+  /** Writes the audit entry. A change passes its transaction, so neither is saved without the other. */
+  const audit = async (tx: Database, c: Context<AppEnv>, action: AdminAction, targetUserId: string) => {
+    await tx
       .delete(adminAuditLog)
       .where(lt(adminAuditLog.createdAt, new Date(Date.now() - AUDIT_RETENTION_DAYS * DAY_MS)))
-    await db.insert(adminAuditLog).values({ adminEmail: c.get('user').email, action, targetUserId })
+    await tx.insert(adminAuditLog).values({ adminEmail: c.get('user').email, action, targetUserId })
   }
 
   /**
@@ -274,8 +280,10 @@ export function adminRoutes(
   routes.put('/settings', async (c) => {
     const body = settingsSchema.safeParse(await readJson(c))
     if (!body.success) return c.json({ error: 'invalid_request' }, 400)
-    await setGlobalPlanLimit(db, body.data.maxPlansPerUser)
-    await audit(c, 'update_settings', SETTINGS_TARGET)
+    await db.transaction(async (tx) => {
+      await setGlobalPlanLimit(tx, body.data.maxPlansPerUser)
+      await audit(tx, c, 'update_settings', SETTINGS_TARGET)
+    })
     return c.json({ maxPlansPerUser: body.data.maxPlansPerUser })
   })
 
@@ -343,8 +351,10 @@ export function adminRoutes(
       if (!info.free && !body.data.acceptPaid) return c.json({ error: 'model_not_free', model: info }, 409)
     }
     const next: ChatSettings = { enabled: body.data.enabled, dailyLimit: body.data.dailyLimit, model }
-    await updateChatSettings(db, next)
-    await audit(c, 'update_chat_settings', SETTINGS_TARGET)
+    await db.transaction(async (tx) => {
+      await updateChatSettings(tx, next)
+      await audit(tx, c, 'update_chat_settings', SETTINGS_TARGET)
+    })
     return c.json(chatView(next))
   })
 
@@ -354,11 +364,13 @@ export function adminRoutes(
     if (!body.success) return c.json({ error: 'invalid_request' }, 400)
     const { row, response } = await target(c)
     if (!row) return response
-    await db
-      .update(user)
-      .set({ planLimit: body.data.planLimit, updatedAt: new Date() })
-      .where(eq(user.id, row.id))
-    await audit(c, 'set_plan_limit', row.id)
+    await db.transaction(async (tx) => {
+      await tx
+        .update(user)
+        .set({ planLimit: body.data.planLimit, updatedAt: new Date() })
+        .where(eq(user.id, row.id))
+      await audit(tx, c, 'set_plan_limit', row.id)
+    })
     return c.json({ planLimit: body.data.planLimit })
   })
 
@@ -368,11 +380,13 @@ export function adminRoutes(
     if (!body.success) return c.json({ error: 'invalid_request' }, 400)
     const { row, response } = await target(c)
     if (!row) return response
-    await db
-      .update(user)
-      .set({ unlimitedChat: body.data.unlimitedChat, updatedAt: new Date() })
-      .where(eq(user.id, row.id))
-    await audit(c, 'set_unlimited_chat', row.id)
+    await db.transaction(async (tx) => {
+      await tx
+        .update(user)
+        .set({ unlimitedChat: body.data.unlimitedChat, updatedAt: new Date() })
+        .where(eq(user.id, row.id))
+      await audit(tx, c, 'set_unlimited_chat', row.id)
+    })
     return c.json({ unlimitedChat: body.data.unlimitedChat })
   })
 
@@ -381,32 +395,38 @@ export function adminRoutes(
     if (!row) return response
     if (row.emailVerified) return c.json({ error: 'already_verified' }, 409)
     await auth.api.sendVerificationEmail({ body: { email: row.email, callbackURL: VERIFIED_CALLBACK } })
-    await audit(c, 'send_verification_email', row.id)
+    await audit(db, c, 'send_verification_email', row.id)
     return c.json({ sent: true })
   })
 
   routes.post('/users/:id/revoke-shares', async (c) => {
     const { row, response } = await target(c)
     if (!row) return response
-    const revoked = await db
-      .update(planShare)
-      .set({ revokedAt: new Date() })
-      .where(
-        and(
-          isNull(planShare.revokedAt),
-          inArray(planShare.planId, db.select({ id: plan.id }).from(plan).where(eq(plan.userId, row.id))),
-        ),
-      )
-      .returning({ id: planShare.id })
-    await audit(c, 'revoke_shares', row.id)
+    const revoked = await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(planShare)
+        .set({ revokedAt: new Date() })
+        .where(
+          and(
+            isNull(planShare.revokedAt),
+            inArray(planShare.planId, tx.select({ id: plan.id }).from(plan).where(eq(plan.userId, row.id))),
+          ),
+        )
+        .returning({ id: planShare.id })
+      await audit(tx, c, 'revoke_shares', row.id)
+      return rows
+    })
     return c.json({ revoked: revoked.length })
   })
 
   routes.post('/users/:id/sign-out', async (c) => {
     const { row, response } = await target(c)
     if (!row) return response
-    const sessions = await db.delete(session).where(eq(session.userId, row.id)).returning({ id: session.id })
-    await audit(c, 'sign_out', row.id)
+    const sessions = await db.transaction(async (tx) => {
+      const rows = await tx.delete(session).where(eq(session.userId, row.id)).returning({ id: session.id })
+      await audit(tx, c, 'sign_out', row.id)
+      return rows
+    })
     return c.json({ sessions: sessions.length })
   })
 
@@ -414,8 +434,10 @@ export function adminRoutes(
     const { row, response } = await target(c)
     if (!row) return response
     // Sessions, plans, share links and reminder settings cascade with the user row.
-    await db.delete(user).where(eq(user.id, row.id))
-    await audit(c, 'delete_user', row.id)
+    await db.transaction(async (tx) => {
+      await tx.delete(user).where(eq(user.id, row.id))
+      await audit(tx, c, 'delete_user', row.id)
+    })
     return c.body(null, 204)
   })
 
@@ -426,9 +448,12 @@ export function adminRoutes(
     if (!row) return response
     if (row.role === body.data.role) return c.json({ role: row.role })
     if (body.data.role === 'admin' && !row.emailVerified) return c.json({ error: 'not_verified' }, 409)
-    await db.update(user).set({ role: body.data.role, updatedAt: new Date() }).where(eq(user.id, row.id))
-    await audit(c, body.data.role === 'admin' ? 'grant_admin' : 'revoke_admin', row.id)
-    return c.json({ role: body.data.role })
+    const { role } = body.data
+    await db.transaction(async (tx) => {
+      await tx.update(user).set({ role, updatedAt: new Date() }).where(eq(user.id, row.id))
+      await audit(tx, c, role === 'admin' ? 'grant_admin' : 'revoke_admin', row.id)
+    })
+    return c.json({ role })
   })
 
   /** A new, already verified admin account. The superadmin hands over the password, which the admin can reset. */
@@ -438,13 +463,22 @@ export function adminRoutes(
     const email = body.data.email.toLowerCase()
     const [existing] = await db.select({ id: user.id }).from(user).where(eq(user.email, email))
     if (existing) return c.json({ error: 'user_exists' }, 409)
-    const id = await createPasswordAccount(db, auth, {
-      email,
-      name: body.data.name ?? email.split('@')[0] ?? email,
-      password: body.data.password,
-      role: 'admin',
+    // The new admin starts with the language of whoever sets the account up, not with the German default.
+    const [creator] = await db
+      .select({ locale: user.locale })
+      .from(user)
+      .where(eq(user.id, c.get('user').id))
+    const id = await db.transaction(async (tx) => {
+      const created = await createPasswordAccount(tx, auth, {
+        email,
+        name: body.data.name ?? email.split('@')[0] ?? email,
+        password: body.data.password,
+        role: 'admin',
+        locale: creator?.locale,
+      })
+      await audit(tx, c, 'create_admin', created)
+      return created
     })
-    await audit(c, 'create_admin', id)
     return c.json({ id, email, role: 'admin' }, 201)
   })
 
@@ -465,7 +499,7 @@ export function adminRoutes(
     } catch (error) {
       return c.json({ ok: false, error: error instanceof Error ? error.message : String(error) })
     } finally {
-      await audit(c, 'send_test_email', self.id)
+      await audit(db, c, 'send_test_email', self.id)
     }
     return c.json({ ok: true, to: self.email })
   })
@@ -485,15 +519,18 @@ export function adminRoutes(
     if (await presetExists(db, parsed.preset)) return presetExistsResponse(c)
     let created: unknown
     try {
-      ;[created] = await db
-        .insert(preset)
-        .values({ id, ...presetColumns(parsed.preset) })
-        .returning(presetSummaryColumns)
+      created = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(preset)
+          .values({ id, ...presetColumns(parsed.preset) })
+          .returning(presetSummaryColumns)
+        await audit(tx, c, 'create_preset', id)
+        return row
+      })
     } catch (error) {
       if (isUniqueViolation(error)) return presetExistsResponse(c)
       throw error
     }
-    await audit(c, 'create_preset', id)
     return c.json({ preset: created, warnings: parsed.warnings }, 201)
   })
 
@@ -507,27 +544,34 @@ export function adminRoutes(
     if (await presetExists(db, parsed.preset, id)) return presetExistsResponse(c)
     let updated: { id: string } | undefined
     try {
-      ;[updated] = await db
-        .update(preset)
-        .set({ ...presetColumns(parsed.preset), updatedAt: new Date() })
-        .where(eq(preset.id, id))
-        .returning(presetSummaryColumns)
+      updated = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(preset)
+          .set({ ...presetColumns(parsed.preset), updatedAt: new Date() })
+          .where(eq(preset.id, id))
+          .returning(presetSummaryColumns)
+        if (row) await audit(tx, c, 'update_preset', id)
+        return row
+      })
     } catch (error) {
       if (isUniqueViolation(error)) return presetExistsResponse(c)
       throw error
     }
     // Deleted by someone else in the meantime.
     if (!updated) return c.json({ error: 'not_found' }, 404)
-    await audit(c, 'update_preset', id)
     return c.json({ preset: updated, warnings: parsed.warnings })
   })
 
   /** Plans created from a deleted preset keep working: each plan carries its own copy of the programme data. */
   routes.delete('/presets/:id', async (c) => {
     const id = presetRowId(c)
-    const deleted = id ? await db.delete(preset).where(eq(preset.id, id)).returning({ id: preset.id }) : []
-    if (!id || deleted.length === 0) return c.json({ error: 'not_found' }, 404)
-    await audit(c, 'delete_preset', id)
+    if (!id) return c.json({ error: 'not_found' }, 404)
+    const deleted = await db.transaction(async (tx) => {
+      const [row] = await tx.delete(preset).where(eq(preset.id, id)).returning({ id: preset.id })
+      if (row) await audit(tx, c, 'delete_preset', id)
+      return row
+    })
+    if (!deleted) return c.json({ error: 'not_found' }, 404)
     return c.body(null, 204)
   })
 

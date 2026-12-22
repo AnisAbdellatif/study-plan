@@ -36,20 +36,39 @@ export type Resources = {
 
 export const defaultNS = 'common'
 
-/** What the board, start and sign-in screens use, including code outside components; loaded before the first render. */
-export const coreNamespaces: (keyof Resources)[] = [
-  'common',
-  'customPreset',
-  'board',
-  'dialogs',
-  'issues',
-  'auth',
-  'start',
-  'print',
-]
+type Namespace = keyof Resources
 
-/** Everything else (admin, legal, calendar, landing, contact, shared plan) loads when its page first renders. */
-export const allNamespaces: (keyof Resources)[] = [
+/** On every page: the header, the footer and the account menu with its sign-out dialogs. */
+const baseNamespaces: Namespace[] = ['common', 'auth', 'board']
+
+const landingNamespaces: Namespace[] = ['landing', 'start']
+const boardNamespaces: Namespace[] = ['issues', 'dialogs', 'start']
+
+/** What each page adds, by the first part of its path. */
+const pageNamespaces = new Map<string, Namespace[]>([
+  ['about', landingNamespaces],
+  ['admin', ['admin']],
+  ['calendar', ['calendar']],
+  ['contact', ['contact']],
+  ['legal-notice', ['legal']],
+  ['plan', ['customPreset', 'dialogs', 'start']],
+  ['print', ['print']],
+  ['privacy', ['legal']],
+  ['shared', ['sharedPlan']],
+  ['start', ['start', 'customPreset', 'dialogs']],
+])
+
+/**
+ * The messages a page needs before it renders. Texts made outside components (lib/issues.ts on the board) can't wait
+ * for theirs, so a namespace used that way must be listed here.
+ */
+export function namespacesFor(pathname: string, hasPlan: boolean): Namespace[] {
+  const page = pathname.split('/')[1] ?? ''
+  if (page === '') return [...baseNamespaces, ...(hasPlan ? boardNamespaces : landingNamespaces)]
+  return [...baseNamespaces, ...(pageNamespaces.get(page) ?? [])]
+}
+
+export const allNamespaces: Namespace[] = [
   'admin',
   'auth',
   'board',

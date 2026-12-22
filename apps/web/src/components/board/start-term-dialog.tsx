@@ -17,6 +17,7 @@ export function StartTermDialog({ open, onOpenChange, plan, onSave }: StartTermD
   const { t } = useTranslation('board')
   return (
     <Dialog
+      disablePointerDismissal
       open={open}
       onOpenChange={onOpenChange}
       title={t('startTerm.title')}

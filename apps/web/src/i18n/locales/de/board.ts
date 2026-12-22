@@ -16,7 +16,6 @@ export const board = {
     restoreDefaultDone: 'Plan auf den Standard zurückgesetzt, Noten behalten',
     restoreDefaultDoneCleared: 'Plan auf den Standard zurückgesetzt, Noten entfernt',
     deletePlan: 'Plan löschen…',
-    deleteTitle: 'Diesen Plan löschen?',
     deleteDescription:
       'Dein Plan und alle eingetragenen Noten werden aus diesem Browser entfernt. Exportiere ihn vorher, wenn du ihn behalten willst.',
     deleteDescriptionAccount:
@@ -75,6 +74,10 @@ export const board = {
     deleteDescription:
       'Der Plan und alle darin eingetragenen Noten werden endgültig aus deinem Konto gelöscht. Der geöffnete Plan bleibt, wie er ist.',
     deleteError: 'Der Plan ließ sich nicht löschen. Versuche es noch einmal.',
+    switchError:
+      'Der Plan ließ sich nicht öffnen, der bisherige bleibt geöffnet. Prüfe deine Internetverbindung und versuche es noch einmal.',
+    newError:
+      'Deine letzten Änderungen ließen sich nicht im Konto speichern, deshalb bleibt dieser Plan geöffnet. Prüfe deine Internetverbindung und versuche es noch einmal.',
   },
   assistant: {
     title: 'Studienassistent',
@@ -93,7 +96,7 @@ export const board = {
     unavailable: 'Der Studienassistent ist gerade nicht verfügbar.',
     consentTitle: 'Bevor du startest',
     consentText:
-      'Deine Fragen und die Studiengangsdaten deines Plans (Module, Beschreibungen aus dem Modulkatalog, Regeln der Prüfungsordnung) gehen über OpenRouter an ein Sprachmodell. OpenRouter sitzt in den USA, und auch der Anbieter des Modells kann außerhalb der EU sitzen, wo möglicherweise kein Datenschutzniveau wie in der EU besteht. Deine Noten, Ergebnisse, Prüfungstermine, dein Zielschnitt und deine Kontodaten werden nie übermittelt. Schreib keine persönlichen Daten in deine Fragen.',
+      'Deine Fragen und die Studiengangsdaten deines Plans (Module, Beschreibungen aus dem Modulhandbuch, Regeln der Prüfungsordnung) gehen über OpenRouter an ein Sprachmodell. OpenRouter sitzt in den USA, und auch der Anbieter des Modells kann außerhalb der EU sitzen, wo möglicherweise kein Datenschutzniveau wie in der EU besteht. Deine Noten, Ergebnisse, Prüfungstermine, dein Zielschnitt und deine Kontodaten werden nie übermittelt. Schreib keine persönlichen Daten in deine Fragen.',
     privacyLink: 'Mehr dazu in der Datenschutzerklärung',
     consentAccept: 'Verstanden, Assistent nutzen',
     inputLabel: 'Deine Frage',
@@ -112,10 +115,22 @@ export const board = {
     modules: 'Genannte Module',
     you: 'Du',
     assistantName: 'Assistent',
+    scrollArea: 'Breiter Inhalt, seitlich scrollbar',
     disclaimer:
       'Antworten sind unverbindlich und können Fehler enthalten. Maßgeblich sind Prüfungsordnung und Modulhandbuch.',
   },
   storage: {
+    accountLoadFailed: 'Dein Plan konnte gerade nicht aus dem Konto geladen werden.',
+    goneFromAccount:
+      'Dieser Plan wurde in deinem Konto gelöscht, zum Beispiel auf einem anderen Gerät. Er liegt nur noch in diesem Browser. Du kannst ihn wieder im Konto sichern oder als Datei exportieren.',
+    unreadable:
+      'Hier liegt noch ein älterer Plan, der sich nicht lesen lässt und für den keine Sicherung möglich war. Solange er hier liegt, wird dein aktueller Plan nicht im Browser gespeichert. Lade ihn herunter und verwirf ihn danach.',
+    downloadUnreadable: 'Nicht lesbaren Plan herunterladen',
+    discardUnreadable: 'Verwerfen…',
+    discardTitle: 'Nicht lesbaren Plan verwerfen?',
+    discardText:
+      'Das ist die einzige Kopie dieses Plans. Sie wird endgültig gelöscht, und dein aktueller Plan wird gespeichert.',
+    discardConfirm: 'Endgültig verwerfen',
     limitReached:
       'Dieser Plan liegt nur in diesem Browser, und in deinem Konto ist kein Platz für einen weiteren Plan. Lösche einen Plan auf der Kontoseite oder exportiere diesen als Datei.',
     accountReminder:
@@ -137,7 +152,7 @@ export const board = {
     searchEmpty: 'Kein Modul passt zu „{{query}}“.',
     clearSearch: 'Suche leeren',
     backlogShort: 'Offen',
-    jumpTo: 'Semester springen',
+    jumpTo: 'Zu Semester springen',
     current: 'aktuell',
     highLoad: 'hohe Last',
     modulesIn: 'Module in {{column}}',
@@ -193,6 +208,9 @@ export const board = {
     details: 'Moduldetails',
     enterGrade: 'Note eintragen…',
     enterResult: 'Ergebnis eintragen…',
+    reorder: 'Im Semester',
+    moveUp: 'Nach oben',
+    moveDown: 'Nach unten',
     moveTo: 'Verschieben nach',
     custom: 'Eigenes Modul',
     edit: 'Bearbeiten…',
@@ -333,6 +351,7 @@ export const board = {
     internship: 'Praktikum außerhalb der Hochschule',
     alternatives: 'Alternativ zu',
     requiredFor: 'Voraussetzung für',
+    optionFor: 'Eine von mehreren Möglichkeiten für',
     recognition: 'Anerkennung',
     responsible: 'Modulverantwortlich',
     lecturers: 'Lehrende',
@@ -372,8 +391,8 @@ export const board = {
     website: 'Webseite',
     remarks: 'Bemerkungen',
     catalogHint:
-      'Die Angaben stammen aus dem Modulkatalog und stehen in dessen Sprache. Maßgeblich ist der offizielle Katalog deiner Hochschule.',
-    noDetails: 'Für dieses Modul sind keine Angaben aus dem Modulkatalog gespeichert.',
+      'Die Angaben stammen aus dem Modulhandbuch und stehen in dessen Sprache. Maßgeblich ist das offizielle Modulhandbuch deiner Hochschule.',
+    noDetails: 'Für dieses Modul sind keine Angaben aus dem Modulhandbuch gespeichert.',
   },
   summary: {
     overview: 'Überblick',
@@ -406,6 +425,7 @@ export const board = {
       groupAverage: 'Schnitt {{mean}}',
       noGradeInGroup: 'In diesem Bereich hast du noch keine benotete Prüfung bestanden.',
       roundedInto: 'Dieser Bereich geht mit {{grade}} in die weitere Rechnung ein.',
+      roundedRoot: 'Dieser Durchschnitt wird zuerst auf {{grade}} gerundet.',
       otherModules_one: '{{count}} weiteres Modul zählt (noch) nicht',
       otherModules_other: '{{count}} weitere Module zählen (noch) nicht',
       combineHeadingRoot: 'So ergibt sich die Gesamtnote',
@@ -525,7 +545,7 @@ export const board = {
     notEnough: 'Mit den eingeplanten Modulen kommst du nicht auf {{credits}}.',
     afterLastSemester: 'Laut Plan erreichst du {{credits}} erst nach dem letzten Semester.',
     atStartOf: 'Laut Plan erreichst du {{credits}} zu Beginn des {{number}}. Semesters ({{term}}).',
-    plannedIn: 'Eingeplant ist sie im {{number}}. Semester ({{term}}).',
+    plannedIn: 'Eingeplant im {{number}}. Semester ({{term}}).',
     alsoNeeded: 'Außerdem nötig: {{list}}.',
     or: ' oder ',
   },
@@ -533,6 +553,7 @@ export const board = {
     label: 'Aktionen für {{column}}',
     insertBefore: 'Semester davor einfügen',
     insertAfter: 'Semester danach einfügen',
+    full: 'Mehr als {{max}} Semester sind nicht möglich',
     moveLeft: 'Nach links verschieben',
     moveRight: 'Nach rechts verschieben',
     delete: 'Semester löschen…',
@@ -557,6 +578,7 @@ export const board = {
   announce: {
     undone: 'Letzte Änderung rückgängig gemacht',
     moved: '{{name}} nach {{column}} verschoben',
+    reordered: '{{name}} ist jetzt an Position {{position}} von {{total}}',
     semesterInserted: 'Neues Semester an Position {{number}} eingefügt',
     semesterMoved: 'Semester an Position {{number}} verschoben',
     semesterDeleted: '{{column}} gelöscht',
@@ -567,6 +589,10 @@ export const board = {
     registered: 'als angemeldet eingetragen',
     absent: 'als nicht erschienen eingetragen',
     withdrawn: 'Abmeldung eingetragen',
+    examDateSet: 'Prüfungstermin {{date}} eingetragen',
+    examDateRemoved: 'Prüfungstermin entfernt',
+    recognitionSaved: 'Anerkennung gespeichert',
+    recognitionRemoved: 'Anerkennung entfernt',
     placeholderAdded: 'Platzhalter für {{area}} im {{column}} eingeplant',
     placeholderMoved: 'Platzhalter für {{area}} nach {{column}} verschoben',
     placeholderRemoved: 'Platzhalter für {{area}} entfernt',

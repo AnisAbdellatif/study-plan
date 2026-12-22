@@ -3,10 +3,12 @@ import { Download, TriangleAlert } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../lib/cn.ts'
-import { useGuestState } from '../store/guest-store.ts'
+import { useGuestState, useGuestStore } from '../store/guest-store.ts'
 import { useAccountSync } from './account-sync.tsx'
 import { Button } from './ui/button.tsx'
+import { ConfirmDialog } from './ui/dialog.tsx'
 import { useExportPlan } from './use-export-plan.ts'
+import { downloadUnreadableCopy } from './use-sign-out.tsx'
 
 const EXPORT_REMINDER_DAYS = 7
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -40,10 +42,14 @@ function Notice({
 /** Guest data lives only in this browser. Warn when saving fails and nudge regular exports. */
 export function StorageNotice({ plan }: { plan: Plan }) {
   const { t } = useTranslation(['board', 'auth'])
-  const { saveFailed, lastExportedAt } = useGuestState()
+  const store = useGuestStore()
+  const { saveFailed, lastExportedAt, unreadable } = useGuestState()
   const exportPlan = useExportPlan()
   const { user, state, sync } = useAccountSync()
-  const [dismissed, setDismissed] = useState(false)
+  /** The plan whose notice was put off; the next plan gets its own. */
+  const [dismissedFor, setDismissedFor] = useState<string | null>(null)
+  const dismissed = dismissedFor === plan.id
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
 
   const exportButton = (
     <Button size="sm" variant="secondary" onClick={() => exportPlan(plan)}>
@@ -51,6 +57,38 @@ export function StorageNotice({ plan }: { plan: Plan }) {
       {t('header.export')}
     </Button>
   )
+
+  if (unreadable !== undefined) {
+    return (
+      <>
+        <Notice
+          tone="danger"
+          actions={
+            <>
+              <Button size="sm" variant="secondary" onClick={() => downloadUnreadableCopy(unreadable)}>
+                <Download aria-hidden className="size-4" />
+                {t('storage.downloadUnreadable')}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirmDiscard(true)}>
+                {t('storage.discardUnreadable')}
+              </Button>
+            </>
+          }
+        >
+          {t('storage.unreadable')}
+        </Notice>
+        <ConfirmDialog
+          open={confirmDiscard}
+          onOpenChange={setConfirmDiscard}
+          title={t('storage.discardTitle')}
+          description={t('storage.discardText')}
+          confirmLabel={t('storage.discardConfirm')}
+          destructive
+          onConfirm={() => store.discardUnreadable()}
+        />
+      </>
+    )
+  }
 
   if (saveFailed) {
     return (
@@ -61,7 +99,7 @@ export function StorageNotice({ plan }: { plan: Plan }) {
   }
 
   const laterButton = (
-    <Button size="sm" variant="ghost" onClick={() => setDismissed(true)}>
+    <Button size="sm" variant="ghost" onClick={() => setDismissedFor(plan.id)}>
       {t('storage.later')}
     </Button>
   )
@@ -84,7 +122,11 @@ export function StorageNotice({ plan }: { plan: Plan }) {
           </>
         }
       >
-        {state.limitReached ? t('storage.limitReached') : t('storage.accountReminder')}
+        {state.limitReached
+          ? t('storage.limitReached')
+          : state.gone
+            ? t('storage.goneFromAccount')
+            : t('storage.accountReminder')}
       </Notice>
     )
   }

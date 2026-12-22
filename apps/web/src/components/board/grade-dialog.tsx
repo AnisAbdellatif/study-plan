@@ -11,7 +11,7 @@ import {
   setModuleAttempts,
 } from '@study-plan/shared'
 import { Plus, X } from 'lucide-react'
-import { type FormEvent, useId, useMemo, useState } from 'react'
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatCredits, formatGrade } from '../../lib/format.ts'
 import { Button } from '../ui/button.tsx'
@@ -59,15 +59,31 @@ function GradeOptions({ rules }: { rules: GradeRules }) {
   )
 }
 
+/**
+ * A stored result the normal options lack: one whose grade could not be decrypted, or a grade from before a change of
+ * the grade scale. Only the attempt that has it offers it.
+ */
+function StoredOption({ value, rules }: { value: string; rules: GradeRules }) {
+  const { t } = useTranslation(['dialogs', 'common'])
+  if (value === 'passed' || value === 'failed') return <option value={value}>{t(`grade.${value}`)}</option>
+  if (!value.startsWith('grade:')) return null
+  const grade = Number(value.slice('grade:'.length))
+  return rules.allowedValues.includes(grade) ? null : (
+    <GradeOption grade={grade} passThreshold={rules.passThreshold} />
+  )
+}
+
 interface Row {
   key: number
   value: string
+  /** The value the attempt had when the dialog opened. */
+  stored?: string
   /** Kept from an existing attempt; the dialog does not edit it. */
   date?: string
 }
 
 const inputClass =
-  'h-10 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
+  'h-10 w-full rounded-lg bg-white px-3 text-base sm:text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
 
 function AttemptSummary({
   module,
@@ -133,7 +149,7 @@ const RECOGNITION_STATUSES = [
 ] as const satisfies readonly Recognition['status'][]
 
 const textareaClass =
-  'min-h-16 w-full rounded-lg bg-white px-3 py-2 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
+  'min-h-16 w-full rounded-lg bg-white px-3 py-2 text-base sm:text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
 
 interface GradeFormProps {
   module: PlanModule
@@ -149,7 +165,10 @@ function GradeForm({ module, plan, onSave, onCancel }: GradeFormProps) {
   const [rows, setRows] = useState<Row[]>(() => {
     const existing = attemptEntries(module)
     return existing.length > 0
-      ? existing.map((entry, index) => ({ key: index, value: encode(entry), date: entry.date }))
+      ? existing.map((entry, index) => {
+          const value = encode(entry)
+          return { key: index, value, stored: value, date: entry.date }
+        })
       : [{ key: 0, value: 'open' }]
   })
   const [examDate, setExamDate] = useState(module.examDate ?? '')
@@ -196,7 +215,7 @@ function GradeForm({ module, plan, onSave, onCancel }: GradeFormProps) {
   }
 
   const update = (key: number, value: string) =>
-    setRows((current) => current.map((row) => (row.key === key ? { key, value } : row)))
+    setRows((current) => current.map((row) => (row.key === key ? { ...row, value } : row)))
   const addRow = () =>
     setRows((current) => [...current, { key: Math.max(...current.map((row) => row.key)) + 1, value: 'open' }])
   const removeRow = (key: number) => setRows((current) => current.filter((row) => row.key !== key))
@@ -229,7 +248,10 @@ function GradeForm({ module, plan, onSave, onCancel }: GradeFormProps) {
                 >
                   <option value="open">{t('grade.open')}</option>
                   {graded ? (
-                    <GradeOptions rules={plan.rules} />
+                    <>
+                      {row.stored ? <StoredOption value={row.stored} rules={plan.rules} /> : null}
+                      <GradeOptions rules={plan.rules} />
+                    </>
                   ) : (
                     <>
                       <option value="passed">{t('grade.passed')}</option>
@@ -328,7 +350,7 @@ function GradeForm({ module, plan, onSave, onCancel }: GradeFormProps) {
                 className={`${inputClass} mt-1`}
               />
             </div>
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
+            <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
               <div>
                 <label htmlFor={recognitionIds.title} className="block text-sm font-medium">
                   {t('grade.recognitionOriginalTitle')}{' '}
@@ -401,8 +423,16 @@ export interface GradeDialogProps {
 }
 
 export function GradeDialog({ module, plan, onSave, onClose }: GradeDialogProps) {
+  // Another tab can replace the plan underneath the open dialog; its input must not end up in the other plan.
+  const planId = useRef(plan.id)
+  useEffect(() => {
+    if (planId.current === plan.id) return
+    planId.current = plan.id
+    onClose()
+  }, [plan.id, onClose])
   return (
     <Dialog
+      disablePointerDismissal
       open={module !== null}
       onOpenChange={(open) => {
         if (!open) onClose()
@@ -411,7 +441,7 @@ export function GradeDialog({ module, plan, onSave, onClose }: GradeDialogProps)
     >
       {module ? (
         <GradeForm
-          key={module.code}
+          key={`${plan.id}:${module.code}`}
           module={module}
           plan={plan}
           onCancel={onClose}

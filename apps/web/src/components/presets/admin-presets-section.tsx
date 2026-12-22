@@ -3,6 +3,7 @@ import { type ChangeEvent, useCallback, useEffect, useRef, useState } from 'reac
 import { useTranslation } from 'react-i18next'
 import { currentIntlLocale } from '../../i18n/index.ts'
 import { ApiError, adminApi, InvalidPresetError, type PresetSummary, presetApi } from '../../lib/api.ts'
+import { IssueList } from '../programme-extraction/section.tsx'
 import { Button } from '../ui/button.tsx'
 import { ConfirmDialog } from '../ui/dialog.tsx'
 import { LoadingText } from '../ui/spinner.tsx'
@@ -38,7 +39,7 @@ function OutcomeMessage({ outcome }: { outcome: Outcome | null }) {
     >
       <p>{outcome.text}</p>
       {issues.length > 0 ? (
-        <ul className="max-h-64 list-disc space-y-0.5 overflow-auto pl-5 font-mono text-xs break-words">
+        <IssueList>
           {issues.slice(0, MAX_ISSUES).map((issue, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: issues can repeat and never reorder
             <li key={index}>
@@ -51,7 +52,7 @@ function OutcomeMessage({ outcome }: { outcome: Outcome | null }) {
               {t('presets.moreIssues', { count: issues.length - MAX_ISSUES })}
             </li>
           ) : null}
-        </ul>
+        </IssueList>
       ) : null}
     </div>
   )
@@ -59,7 +60,8 @@ function OutcomeMessage({ outcome }: { outcome: Outcome | null }) {
 
 /** Admins add, replace and delete the presets students pick on the start page. */
 export function AdminPresetsSection({ onChanged }: { onChanged: () => void }) {
-  const { t } = useTranslation('admin')
+  const { t } = useTranslation(['admin', 'auth', 'customPreset'])
+  const heading = useRef<HTMLHeadingElement>(null)
   const addInput = useRef<HTMLInputElement>(null)
   const replaceInput = useRef<HTMLInputElement>(null)
   // Which preset the replace file input is for; set right before the file dialog opens.
@@ -70,6 +72,7 @@ export function AdminPresetsSection({ onChanged }: { onChanged: () => void }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [deleting, setDeleting] = useState<PresetSummary | null>(null)
+  const [replacing, setReplacing] = useState<{ preset: PresetSummary; file: File } | null>(null)
   // Which row's delete is running, so the spinner shows on Delete rather than Replace.
   const deletingId = useRef<string | null>(null)
 
@@ -135,17 +138,20 @@ export function AdminPresetsSection({ onChanged }: { onChanged: () => void }) {
   const onReplaceFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = takeFile(event)
     const target = replaceTarget.current
-    if (!file || !target) return
+    if (file && target) setReplacing({ preset: target, file })
+  }
+
+  const replace = ({ preset, file }: { preset: PresetSummary; file: File }) => {
     deletingId.current = null
-    void run(target.id, async () => {
-      const saved = await adminApi.replacePreset(target.id, await file.text())
+    void run(preset.id, async () => {
+      const saved = await adminApi.replacePreset(preset.id, await file.text())
       return t('presets.replaced', { name: presetLabel(saved.preset) })
     })
   }
 
   return (
     <section aria-labelledby="admin-presets" className="space-y-3">
-      <h2 id="admin-presets" className="text-lg font-semibold">
+      <h2 ref={heading} tabIndex={-1} id="admin-presets" className="text-lg font-semibold outline-none">
         {t('presets.heading')}
       </h2>
       <p className="text-sm text-zinc-600 dark:text-zinc-400">{t('presets.intro')}</p>
@@ -180,7 +186,22 @@ export function AdminPresetsSection({ onChanged }: { onChanged: () => void }) {
       <div className={`${cardClass} overflow-x-auto p-0`}>
         {presets === null ? (
           loadError ? (
-            <p className="p-4 text-sm">{t('presets.loadError')}</p>
+            <div className="space-y-2 p-4">
+              <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+                {t('presets.loadError')}
+              </p>
+              <Button
+                size="sm"
+                onClick={() => {
+                  // The button disappears with the error.
+                  heading.current?.focus()
+                  setLoadError(false)
+                  void load()
+                }}
+              >
+                {t('auth:account.plan.retry')}
+              </Button>
+            </div>
           ) : (
             <LoadingText className="p-4">{t('loading', { ns: 'common' })}</LoadingText>
           )
@@ -243,6 +264,27 @@ export function AdminPresetsSection({ onChanged }: { onChanged: () => void }) {
         )}
       </div>
       <p className="text-xs text-zinc-600 dark:text-zinc-400">{t('presets.footnote')}</p>
+      <ConfirmDialog
+        open={replacing !== null}
+        onOpenChange={(open) => {
+          if (!open) setReplacing(null)
+        }}
+        title={t('customPreset:replace.title')}
+        description={
+          replacing
+            ? t('customPreset:replace.description', {
+                name: presetLabel(replacing.preset),
+                file: replacing.file.name,
+              })
+            : ''
+        }
+        confirmLabel={t('customPreset:replace.confirm')}
+        destructive
+        onConfirm={() => {
+          setReplacing(null)
+          if (replacing) replace(replacing)
+        }}
+      />
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => {

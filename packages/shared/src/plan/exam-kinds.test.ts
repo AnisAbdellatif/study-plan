@@ -19,6 +19,18 @@ describe('examKinds', () => {
     expect(examKinds(['Project report and talk'])).toEqual(['project', 'presentation'])
   })
 
+  it('tells written exams, papers and lab work apart', () => {
+    expect(examKinds(['schriftliche oder mündliche Prüfung'])).toEqual(['written', 'oral'])
+    expect(examKinds(['mündliche/schriftliche Modulprüfung'])).toEqual(['written', 'oral'])
+    expect(examKinds(['Prüfung (schriftlich)'])).toEqual(['written'])
+    expect(examKinds(['schriftliche Ausarbeitung und mündliche Prüfung'])).toEqual(['oral', 'paper'])
+    expect(examKinds(['Written elaboration'])).toEqual(['paper'])
+    expect(examKinds(['Kollaboration im Team'])).toEqual([])
+    expect(examKinds(['Praktikumsbericht'])).toEqual(['paper'])
+    expect(examKinds(['Laborbericht'])).toEqual(['paper', 'practical'])
+    expect(examKinds(['Projektbericht'])).toEqual(['project'])
+  })
+
   it('returns nothing for missing or unrecognisable forms', () => {
     expect(examKinds(undefined)).toEqual([])
     expect(examKinds([])).toEqual([])

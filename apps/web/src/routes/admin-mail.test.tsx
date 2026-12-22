@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n/index.ts'
 import { createAppRouter } from '../router.tsx'
 import { createGuestStore, GuestStoreContext } from '../store/guest-store.ts'
+import { MailSection } from './admin-mail-section.tsx'
 
 const respond = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -77,5 +78,30 @@ describe('mail delivery in the admin dashboard', () => {
       ),
     ).toBeInTheDocument()
     expect(await within(section).findByText(/Der E-Mail-Versand funktioniert/)).toBeInTheDocument()
+  })
+
+  it('offers no check or test e-mail while no mail server is set up', async () => {
+    let online = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      online
+        ? respond({
+            transport: 'console',
+            from: 'noreply@study-plan.de',
+            server: null,
+            lastSuccess: null,
+            lastFailure: null,
+          })
+        : respond({ error: 'internal' }, 500),
+    )
+    render(<MailSection onChanged={vi.fn()} />)
+    await screen.findByRole('alert')
+    expect(screen.getByRole('button', { name: 'Verbindung prüfen' })).toBeDisabled()
+
+    online = true
+    await userEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await screen.findByText(/Es ist kein SMTP_URL gesetzt/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Verbindung prüfen' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Test-E-Mail an mich senden' })).toBeDisabled()
   })
 })

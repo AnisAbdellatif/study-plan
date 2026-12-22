@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { presetSchema } from '../schema/preset.ts'
+import { createPlanFromPreset, planSchema } from '../plan/plan.ts'
+import { moduleDetailsSchema, presetSchema } from '../schema/preset.ts'
 import { buildExtractionPrompt } from './prompt.ts'
 import { describeIssuesForLlm, extractJson, parseCustomPreset, slugify } from './response.ts'
 
@@ -87,7 +88,7 @@ describe('extraction prompt', () => {
     ]) {
       expect(prompt, term).toContain(term)
     }
-    const detailFields = Object.keys(presetSchema.shape.modules.element.shape.details.unwrap().shape)
+    const detailFields = Object.keys(moduleDetailsSchema.shape)
     for (const field of detailFields) expect(prompt, field).toContain(`\`${field}\``)
   })
 
@@ -96,6 +97,12 @@ describe('extraction prompt', () => {
     const json = extractJson(exampleBlock)
     expect(json).not.toBeNull()
     expect(presetSchema.safeParse(JSON.parse(json ?? '')).success).toBe(true)
+
+    // It keeps the rules the prompt states: every module in an area, every counted grade in the calculation.
+    const result = parseCustomPreset(json ?? '', null, 'x')
+    if (!result.success) throw new Error('the example is no valid answer')
+    expect(result.notInAverage).toBeUndefined()
+    expect(result.warnings.map((warning) => warning.kind)).not.toContain('modules_without_area')
   })
 })
 
@@ -169,6 +176,47 @@ describe('LLM answer', () => {
     const followUp = describeIssuesForLlm(result)
     expect(followUp).toContain('- modules[1].credits:')
     expect(followUp).toContain('complete corrected JSON object')
+  })
+
+  it('names graded modules the grade calculation leaves out', () => {
+    expect(parseCustomPreset(JSON.stringify(example), input, 'x')).not.toHaveProperty('notInAverage')
+    const extra = { ...(example.modules as Record<string, unknown>[])[0], code: 'NEU-1' }
+    const result = parseCustomPreset(
+      JSON.stringify({ ...example, modules: [...(example.modules as unknown[]), extra] }),
+      input,
+      'x',
+    )
+    expect(result).toMatchObject({ success: true, notInAverage: ['NEU-1'] })
+  })
+
+  it('rejects codes the planner reserves and modules that require themselves', () => {
+    const [first, ...others] = structuredClone(example.modules) as Record<string, unknown>[]
+    const extra = { ...first, code: 'placeholder-wp1' }
+    const own = { ...first, prerequisites: [{ anyOf: [first?.code, others[0]?.code] }] }
+    const result = parseCustomPreset(
+      JSON.stringify({ ...example, modules: [own, ...others, extra] }),
+      input,
+      'x',
+    )
+    expect(result).toMatchObject({
+      success: false,
+      reason: 'invalid_preset',
+      issues: [{ path: 'modules[0].prerequisites' }, { path: `modules[${others.length + 1}].code` }],
+    })
+  })
+
+  it('makes a plan that opens again when a text of the answer is blank', () => {
+    const [first, ...others] = structuredClone(example.modules) as Record<string, unknown>[]
+    const modules = [{ ...first, details: { remarks: ' ', content: 'Inhalt' } }, ...others]
+    const result = parseCustomPreset(JSON.stringify({ ...example, modules }), input, 'x')
+    if (!result.success) throw new Error('expected a preset')
+    const plan = createPlanFromPreset(result.preset, {
+      id: 'p',
+      startTerm: { season: 'winter', year: 2026 },
+      now: new Date('2026-09-13T10:00:00Z'),
+    })
+    expect(planSchema.safeParse(plan).success).toBe(true)
+    expect(plan.modules[0]?.details).toEqual({ content: 'Inhalt' })
   })
 
   it('slugifies German names', () => {

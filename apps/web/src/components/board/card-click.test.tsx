@@ -31,7 +31,7 @@ describe('clicking a module card', () => {
     await user.click(within(firstSemester).getByRole('heading', { name: 'Grundlagen der Programmierung' }))
     const dialog = await screen.findByRole('dialog', { name: 'Grundlagen der Programmierung' })
     expect(
-      within(dialog).getByText('keine Angaben aus dem Modulkatalog gespeichert', {
+      within(dialog).getByText('keine Angaben aus dem Modulhandbuch gespeichert', {
         exact: false,
       }),
     ).toBeInTheDocument()

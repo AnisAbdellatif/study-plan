@@ -17,6 +17,7 @@ import {
 } from '../ui/menu.tsx'
 import type { BoardActions } from './board-actions.ts'
 import type { Destination } from './module-card.tsx'
+import { ReorderItems } from './reorder-items.tsx'
 
 export interface PlaceholderCardProps {
   id: string
@@ -25,6 +26,8 @@ export interface PlaceholderCardProps {
   credits: number
   columnId: string | null
   index: number
+  /** Position of the last card in the column. */
+  lastIndex: number
   creditLabel: string
   /** Semesters only: moving a placeholder out of the semesters removes it, which has its own menu entry. */
   destinations: readonly Destination[]
@@ -40,6 +43,7 @@ export const PlaceholderCard = memo(function PlaceholderCard({
   credits,
   columnId,
   index,
+  lastIndex,
   creditLabel,
   destinations,
   actions,
@@ -78,8 +82,10 @@ export const PlaceholderCard = memo(function PlaceholderCard({
       ) : null}
       <div className="flex items-start gap-1">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">{t('placeholder.label')}</p>
-          <h3 className="text-sm leading-snug font-medium">{areaName}</h3>
+          <p className="truncate text-[0.6875rem] text-zinc-500 dark:text-zinc-400">
+            {t('placeholder.label')}
+          </p>
+          <h3 className="text-sm leading-snug font-medium break-words hyphens-auto">{areaName}</h3>
           <p className="mt-1 text-xs text-zinc-600 tabular-nums dark:text-zinc-400">
             {t('placeholder.estimate', { credits: formatCredits(credits), label: creditLabel })}
           </p>
@@ -108,6 +114,14 @@ export const PlaceholderCard = memo(function PlaceholderCard({
           <MenuContent>
             <MenuItem onClick={() => actions.onChoose(id)}>{t('placeholder.choose')}</MenuItem>
             <MenuSeparator />
+            <ReorderItems
+              id={id}
+              name={areaName}
+              columnId={columnId}
+              index={index}
+              lastIndex={lastIndex}
+              onMove={actions.onMove}
+            />
             <MenuGroup>
               <MenuGroupLabel>{t('card.moveTo')}</MenuGroupLabel>
               {destinations.map((destination) => (

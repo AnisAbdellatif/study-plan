@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from 'react'
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
 
 const AnnounceContext = createContext<(message: string) => void>(() => {})
 
@@ -6,6 +6,7 @@ const AnnounceContext = createContext<(message: string) => void>(() => {})
 export function AnnouncerProvider({ children }: { children: ReactNode }) {
   const [message, setMessage] = useState('')
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
   // Clearing first makes the same text change twice in a row, so it is read out again.
   const announce = useCallback((text: string) => {
     clearTimeout(timer.current)

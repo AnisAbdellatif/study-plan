@@ -51,6 +51,8 @@ export const issues = {
   recognitionWithoutResult:
     '{{name}} is recognised but has no result yet. Enter the recognised grade or “passed” so its credits count.',
   recognitionWithoutResultCard: 'Recognised, result missing',
-  leaveSemesterModules:
+  leaveSemesterModules_one:
     '{{term}} is a leave semester, but {{names}} is planned in it. Your examination regulations say whether exams are allowed during a leave semester.',
+  leaveSemesterModules_other:
+    '{{term}} is a leave semester, but {{names}} are planned in it. Your examination regulations say whether exams are allowed during a leave semester.',
 } satisfies Messages<typeof de>

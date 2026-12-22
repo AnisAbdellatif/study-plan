@@ -84,4 +84,20 @@ export const start = {
       'In diesem Browser gibt es schon einen Plan. Der neue Plan ersetzt ihn mitsamt allen eingetragenen Noten. Exportiere den alten Plan vorher, wenn du ihn behalten willst.',
     confirm: 'Ersetzen',
   },
+  replaceLinked: {
+    title: 'Neuen Plan öffnen?',
+    description:
+      'Dein bisheriger Plan bleibt samt Noten in deinem Konto gespeichert. In diesem Browser öffnet sich der neue Plan. Er kommt als eigener Plan in dein Konto, solange dort noch Platz ist.',
+    confirm: 'Neuen Plan öffnen',
+  },
+  replaceUnreadable: {
+    title: 'Nicht lesbaren Plan ersetzen?',
+    description:
+      'Dein gespeicherter Plan ließ sich nicht lesen. Der neue Plan tritt an seine Stelle. Lade die alten Daten vorher herunter, wenn du sie behalten willst.',
+    confirm: 'Neuen Plan öffnen',
+  },
+  openFailed:
+    'Das hat nicht geklappt, weil dein Konto gerade nicht erreichbar ist. Dein bisheriger Plan ist unverändert. Prüfe deine Internetverbindung und versuche es noch einmal.',
+  openFailedSignedOut:
+    'Das hat nicht geklappt, weil du nicht mehr angemeldet bist. Dein bisheriger Plan ist unverändert. Melde dich wieder an und versuche es dann noch einmal.',
 }

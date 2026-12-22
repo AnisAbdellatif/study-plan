@@ -7,27 +7,30 @@ import { BrandMark } from '../components/brand-logo.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { ConfirmDialog } from '../components/ui/dialog.tsx'
 import { LoadingText, Spinner } from '../components/ui/spinner.tsx'
-import { useSignOut } from '../components/use-sign-out.ts'
-import i18n, { currentLocale } from '../i18n/index.ts'
-import { notificationApi, type PlanOverview, type PlanSummary, planApi } from '../lib/api.ts'
+import { useSignOut } from '../components/use-sign-out.tsx'
+import { currentLocale } from '../i18n/index.ts'
+import { ApiError, notificationApi, type PlanOverview, type PlanSummary, planApi } from '../lib/api.ts'
 import { appGradeKeyring } from '../lib/app-grade-keyring.ts'
 import { authClient } from '../lib/auth-client.ts'
-import { downloadFile } from '../lib/files.ts'
-import { useGuestState, useGuestStore } from '../store/guest-store.ts'
+import {
+  type AuthError,
+  authResult,
+  describeAuthError,
+  MIN_PASSWORD_LENGTH,
+} from '../lib/auth-client-errors.ts'
+import { downloadJson } from '../lib/files.ts'
+import { createGradeSealer, openExportedPlans } from '../lib/grade-sealer.ts'
+import { useGuestState } from '../store/guest-store.ts'
+
+export { describeAuthError, MIN_PASSWORD_LENGTH }
 
 const inputClass =
-  'mt-1 h-10 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
+  'mt-1 h-10 w-full rounded-lg bg-white px-3 text-base ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 sm:text-sm dark:bg-zinc-950 dark:ring-zinc-700'
 const cardClass =
   'mt-6 space-y-4 rounded-xl bg-white p-5 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800'
 const linkClass = 'font-medium text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300'
 
-export const MIN_PASSWORD_LENGTH = 10
 const VERIFIED_CALLBACK = '/sign-in?verified=1'
-
-interface AuthError {
-  status?: number
-  code?: string
-}
 
 const EMAIL_PATTERN = /^\S+@\S+$/
 
@@ -53,27 +56,6 @@ const emailInvalid = (error: AuthError | null) =>
 const passwordInvalid = (error: AuthError | null) =>
   !!error &&
   (error.code === 'PASSWORD_REQUIRED' || error.code === 'PASSWORD_TOO_SHORT' || error.status === 401)
-
-export function describeAuthError(error: AuthError): string {
-  if (error.code === 'EMAIL_REQUIRED') return i18n.t('auth:errors.emailRequired')
-  if (error.code === 'INVALID_EMAIL') return i18n.t('auth:errors.invalidEmail')
-  if (error.code === 'PASSWORD_REQUIRED') return i18n.t('auth:errors.passwordRequired')
-  if (error.code === 'PRIVACY_REQUIRED') return i18n.t('auth:errors.privacyRequired')
-  if (error.code === 'PASSWORD_TOO_SHORT')
-    return i18n.t('auth:errors.passwordTooShort', { min: MIN_PASSWORD_LENGTH })
-  if (error.code?.startsWith('USER_ALREADY_EXISTS')) return i18n.t('auth:errors.userExists')
-  if (error.code === 'INVALID_TOKEN') return i18n.t('auth:errors.invalidToken')
-  switch (error.status) {
-    case 401:
-      return i18n.t('auth:errors.invalidCredentials')
-    case 403:
-      return i18n.t('auth:errors.emailNotVerified')
-    case 429:
-      return i18n.t('auth:errors.tooManyAttempts')
-    default:
-      return i18n.t('auth:errors.generic')
-  }
-}
 
 function AuthLayout({
   title,
@@ -151,13 +133,14 @@ function Alert({ children, tone = 'danger' }: { children: ReactNode; tone?: 'dan
 export function SignInPage() {
   const { t } = useTranslation('auth')
   const navigate = useNavigate()
-  const search = useSearch({ strict: false }) as { verified?: unknown }
+  const search = useSearch({ strict: false }) as { verified?: unknown; error?: unknown }
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<AuthError | null>(null)
   const [resent, setResent] = useState(false)
   const [resending, setResending] = useState(false)
+  const [resendError, setResendError] = useState<AuthError | null>(null)
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -165,7 +148,7 @@ export function SignInPage() {
     if (invalid) return setError(invalid)
     setPending(true)
     setError(null)
-    const result = await authClient.signIn.email({ email, password })
+    const result = await authResult(authClient.signIn.email({ email, password }))
     // Started right away, so syncing, which starts with the new session, waits for the key instead of asking.
     const accountId = result.data?.user?.id
     if (accountId) void appGradeKeyring.remember(password, accountId)
@@ -176,26 +159,34 @@ export function SignInPage() {
 
   const resend = async () => {
     setResending(true)
-    try {
-      await authClient.sendVerificationEmail({ email, callbackURL: VERIFIED_CALLBACK })
-      setResent(true)
-    } finally {
-      setResending(false)
-    }
+    const result = await authResult(
+      authClient.sendVerificationEmail({ email, callbackURL: VERIFIED_CALLBACK }),
+    )
+    setResending(false)
+    setResendError(result.error)
+    if (!result.error) setResent(true)
   }
 
   return (
     <AuthLayout title={t('signIn.title')} intro={t('signIn.intro')}>
       <form onSubmit={submit} noValidate className={cardClass}>
-        {search.verified && !error ? <Alert tone="success">{t('signIn.verified')}</Alert> : null}
+        {/* Better Auth sends expired and invalid links to the same address, with an error added. */}
+        {error ? null : search.error ? (
+          <Alert>{t('signIn.verificationFailed')}</Alert>
+        ) : search.verified ? (
+          <Alert tone="success">{t('signIn.verified')}</Alert>
+        ) : null}
         {error ? <Alert>{describeAuthError(error)}</Alert> : null}
         {error?.status === 403 ? (
           resent ? (
             <Alert tone="success">{t('signIn.verificationResent')}</Alert>
           ) : (
-            <Button size="sm" loading={resending} onClick={() => void resend()}>
-              {t('signIn.resendVerification')}
-            </Button>
+            <>
+              {resendError ? <Alert>{describeAuthError(resendError)}</Alert> : null}
+              <Button size="sm" loading={resending} onClick={() => void resend()}>
+                {t('signIn.resendVerification')}
+              </Button>
+            </>
           )
         ) : null}
         <Field
@@ -241,6 +232,7 @@ export function SignUpPage() {
   const [sentTo, setSentTo] = useState<string | null>(null)
   const [resent, setResent] = useState(false)
   const [resending, setResending] = useState(false)
+  const [resendError, setResendError] = useState<AuthError | null>(null)
   const [acceptedPrivacy, setAcceptedPrivacy] = useState(false)
   const privacyId = useId()
 
@@ -252,14 +244,16 @@ export function SignUpPage() {
     if (invalid) return setError(invalid)
     setPending(true)
     setError(null)
-    const result = await authClient.signUp.email({
-      email,
-      password,
-      // Better Auth requires a name; the part before the @ avoids asking for more personal data.
-      name: email.split('@')[0] || email,
-      callbackURL: VERIFIED_CALLBACK,
-      locale: currentLocale(),
-    })
+    const result = await authResult(
+      authClient.signUp.email({
+        email,
+        password,
+        // Better Auth requires a name; the part before the @ avoids asking for more personal data.
+        name: email.split('@')[0] || email,
+        callbackURL: VERIFIED_CALLBACK,
+        locale: currentLocale(),
+      }),
+    )
     setPending(false)
     if (result.error) setError(result.error)
     else setSentTo(email)
@@ -277,6 +271,7 @@ export function SignUpPage() {
               components={{ strong: <strong /> }}
             />
           </p>
+          {resendError ? <Alert>{describeAuthError(resendError)}</Alert> : null}
           {resent ? (
             <Alert tone="success">{t('signUp.resent')}</Alert>
           ) : (
@@ -285,12 +280,12 @@ export function SignUpPage() {
               loading={resending}
               onClick={async () => {
                 setResending(true)
-                try {
-                  await authClient.sendVerificationEmail({ email: sentTo, callbackURL: VERIFIED_CALLBACK })
-                  setResent(true)
-                } finally {
-                  setResending(false)
-                }
+                const result = await authResult(
+                  authClient.sendVerificationEmail({ email: sentTo, callbackURL: VERIFIED_CALLBACK }),
+                )
+                setResending(false)
+                setResendError(result.error)
+                if (!result.error) setResent(true)
               }}
             >
               {t('signUp.resend')}
@@ -373,10 +368,9 @@ export function ForgotPasswordPage() {
     if (invalid) return setError(invalid)
     setPending(true)
     setError(null)
-    const result = await authClient.requestPasswordReset({ email, redirectTo: '/reset-password' })
+    const result = await authResult(authClient.requestPasswordReset({ email, redirectTo: '/reset-password' }))
     setPending(false)
-    // Only rate limiting is reported. Everything else gets the same answer, so nobody can probe for accounts.
-    if (result.error?.status === 429) setError(result.error)
+    if (result.error) setError(result.error)
     else setDone(true)
   }
 
@@ -445,7 +439,7 @@ export function ResetPasswordPage() {
     }
     setPending(true)
     setError(null)
-    const result = await authClient.resetPassword({ newPassword: password, token })
+    const result = await authResult(authClient.resetPassword({ newPassword: password, token }))
     setPending(false)
     if (result.error) setError(result.error)
     else setDone(true)
@@ -502,30 +496,31 @@ function ReminderSettings() {
   const { t } = useTranslation(['auth', 'common'])
   const [state, setState] = useState<ReminderState>({ status: 'loading' })
   const [saving, setSaving] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
   const checkboxId = useId()
 
-  useEffect(() => {
-    let active = true
-    notificationApi
-      .get()
-      .then((settings) => {
-        if (active) setState({ status: 'ready', enabled: settings.examReminders })
-      })
-      .catch(() => {
-        if (active) setState({ status: 'error' })
-      })
-    return () => {
-      active = false
+  const load = useCallback(async () => {
+    setState({ status: 'loading' })
+    try {
+      const settings = await notificationApi.get()
+      setState({ status: 'ready', enabled: settings.examReminders })
+    } catch {
+      setState({ status: 'error' })
     }
   }, [])
 
+  useEffect(() => {
+    void load()
+  }, [load])
+
   const toggle = async (enabled: boolean) => {
     setSaving(true)
+    setSaveFailed(false)
     try {
       const settings = await notificationApi.update({ examReminders: enabled })
       setState({ status: 'ready', enabled: settings.examReminders })
     } catch {
-      setState({ status: 'error' })
+      setSaveFailed(true)
     } finally {
       setSaving(false)
     }
@@ -537,7 +532,10 @@ function ReminderSettings() {
         {t('reminders.title')}
       </h2>
       <p className="text-sm text-zinc-600 dark:text-zinc-400">{t('reminders.intro')}</p>
-      {state.status === 'error' ? <Alert>{t('reminders.error')}</Alert> : null}
+      {state.status === 'error' || saveFailed ? <Alert>{t('reminders.error')}</Alert> : null}
+      {state.status === 'error' ? (
+        <Button onClick={() => void load()}>{t('account.plan.retry')}</Button>
+      ) : null}
       {state.status === 'loading' ? (
         <LoadingText>{t('common:loading')}</LoadingText>
       ) : state.status === 'ready' ? (
@@ -558,7 +556,6 @@ function ReminderSettings() {
   )
 }
 
-/** Shown only to accounts listed in ADMIN_EMAILS; everyone else gets a 404 from the check. */
 /**
  * Changing the password goes through the same one-time e-mail link as a forgotten password: it proves access to
  * the address, the link works once and expires after an hour, and using it signs out every session.
@@ -572,7 +569,7 @@ export function ChangePasswordSection({ email }: { email: string }) {
   const send = async () => {
     setPending(true)
     setError(null)
-    const result = await authClient.requestPasswordReset({ email, redirectTo: '/reset-password' })
+    const result = await authResult(authClient.requestPasswordReset({ email, redirectTo: '/reset-password' }))
     setPending(false)
     if (result.error) {
       setError(result.error)
@@ -612,15 +609,17 @@ export function ChangePasswordSection({ email }: { email: string }) {
   )
 }
 
-/** The account's plans with the limit, and deleting the ones not open in this browser. */
+/** The account's plans with the limit, and opening or deleting the ones not open in this browser. */
 function AccountPlans() {
   const { t } = useTranslation(['auth', 'common'])
   const { sync, state } = useAccountSync()
+  const navigate = useNavigate()
   const [overview, setOverview] = useState<PlanOverview | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [deleting, setDeleting] = useState<PlanSummary | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState(false)
+  const [openError, setOpenError] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -636,11 +635,25 @@ function AccountPlans() {
     void load()
   }, [load, state.kind === 'synced'])
 
+  const open = async (target: PlanSummary) => {
+    setBusyId(target.id)
+    setOpenError(false)
+    setDeleteError(false)
+    const opened = await sync.switchTo(target.id)
+    setBusyId(null)
+    // The dialogs for the password and for a change on another device wait on the other pages.
+    if (opened || ['choose', 'locked', 'grades_unreadable'].includes(sync.getState().kind))
+      await navigate({ to: '/' })
+    else setOpenError(true)
+  }
+
   const remove = async (target: PlanSummary) => {
     setBusyId(target.id)
+    setOpenError(false)
     setDeleteError(false)
     try {
       await planApi.remove(target.id)
+      sync.otherPlanDeleted()
       await load()
     } catch {
       setDeleteError(true)
@@ -655,7 +668,13 @@ function AccountPlans() {
       <h2 id="konto-plaene" className="font-semibold">
         {t('account.plans.title')}
       </h2>
-      {loadError ? <Alert>{t('account.plans.loadError')}</Alert> : null}
+      {loadError ? (
+        <>
+          <Alert>{t('account.plans.loadError')}</Alert>
+          <Button onClick={() => void load()}>{t('account.plan.retry')}</Button>
+        </>
+      ) : null}
+      {openError ? <Alert>{t('account.plans.openError')}</Alert> : null}
       {deleteError ? <Alert>{t('account.plans.deleteError')}</Alert> : null}
       {overview === null ? (
         loadError ? null : (
@@ -683,16 +702,28 @@ function AccountPlans() {
                     </span>
                   </span>
                   {item.id === activeId ? null : (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="text-red-700 dark:text-red-400"
-                      loading={busyId === item.id}
-                      aria-label={t('account.plans.deleteLabel', { name: item.name })}
-                      onClick={() => setDeleting(item)}
-                    >
-                      {t('account.plans.delete')}
-                    </Button>
+                    <span className="flex shrink-0 gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        loading={busyId === item.id}
+                        disabled={busyId !== null}
+                        aria-label={t('account.plans.openLabel', { name: item.name })}
+                        onClick={() => void open(item)}
+                      >
+                        {t('account.plans.openAction')}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-red-700 dark:text-red-400"
+                        disabled={busyId !== null}
+                        aria-label={t('account.plans.deleteLabel', { name: item.name })}
+                        onClick={() => setDeleting(item)}
+                      >
+                        {t('account.plans.delete')}
+                      </Button>
+                    </span>
                   )}
                 </li>
               ))}
@@ -723,15 +754,15 @@ export function UnsubscribePage() {
   const token = typeof search.token === 'string' ? search.token : ''
   // Calendar change alerts have their own link; everything else is the exam reminders.
   const calendar = search.list === 'calendar'
-  const [state, setState] = useState<'idle' | 'pending' | 'done' | 'error'>('idle')
+  const [state, setState] = useState<'idle' | 'pending' | 'done' | 'invalid' | 'error'>('idle')
 
   const unsubscribe = async () => {
     setState('pending')
     try {
       await notificationApi.unsubscribe(token, calendar ? 'calendar' : 'reminders')
       setState('done')
-    } catch {
-      setState('error')
+    } catch (error) {
+      setState(error instanceof ApiError && error.status === 400 ? 'invalid' : 'error')
     }
   }
 
@@ -743,7 +774,8 @@ export function UnsubscribePage() {
         <Alert tone="success">{calendar ? t('unsubscribeCalendar.done') : t('unsubscribe.done')}</Alert>
       ) : (
         <div className="mt-6 space-y-4">
-          {state === 'error' ? (
+          {state === 'error' ? <Alert>{t('errors.generic')}</Alert> : null}
+          {state === 'invalid' ? (
             <Alert>{calendar ? t('unsubscribeCalendar.invalid') : t('unsubscribe.invalid')}</Alert>
           ) : null}
           <p className="text-sm">
@@ -772,22 +804,31 @@ export function UnsubscribePage() {
 export function AccountPage() {
   const { t } = useTranslation(['auth', 'common'])
   const navigate = useNavigate()
-  const { sync, state, user, sessionPending } = useAccountSync()
-  const store = useGuestStore()
+  const account = useAccountSync()
+  const { sync, state, user, sessionPending, sessionFailed, retrySession } = account
   const { plan } = useGuestState()
   const [password, setPassword] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [exportError, setExportError] = useState(false)
   const [exporting, setExporting] = useState(false)
-  const [signingOut, setSigningOut] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const signOutAndReset = useSignOut()
+  const { signOut, busy: signingOut, element: signOutDialogs } = useSignOut(account)
 
   if (sessionPending) {
     return (
       <AuthLayout title={t('account.loadingTitle')}>
         <LoadingText className="mt-6">{t('common:loading')}</LoadingText>
+      </AuthLayout>
+    )
+  }
+  if (sessionFailed) {
+    return (
+      <AuthLayout title={t('account.loadingTitle')}>
+        <div className={cardClass}>
+          <Alert>{t('account.unreachable')}</Alert>
+          <Button onClick={retrySession}>{t('account.plan.retry')}</Button>
+        </div>
       </AuthLayout>
     )
   }
@@ -802,7 +843,10 @@ export function AccountPage() {
       const filename =
         /filename="([^"]+)"/.exec(response.headers.get('content-disposition') ?? '')?.[1] ??
         t('account.data.exportFilename')
-      downloadFile(filename, await response.text(), 'application/json')
+      downloadJson(
+        filename,
+        await openExportedPlans(await response.json(), createGradeSealer(appGradeKeyring), user.id),
+      )
     } catch {
       setExportError(true)
     } finally {
@@ -810,20 +854,10 @@ export function AccountPage() {
     }
   }
 
-  const signOut = async () => {
-    setSigningOut(true)
-    // Navigates to the start page, which unmounts this page; no need to reset the flag on success.
-    try {
-      await signOutAndReset()
-    } catch {
-      setSigningOut(false)
-    }
-  }
-
   const deleteAccount = async () => {
     setDeleteError(null)
     setDeleting(true)
-    const result = await authClient.deleteUser({ password })
+    const result = await authResult(authClient.deleteUser({ password }))
     if (result.error) {
       setDeleting(false)
       setDeleteError(
@@ -833,9 +867,11 @@ export function AccountPage() {
       )
       return
     }
-    sync.stop()
-    store.replacePlan(null)
-    void appGradeKeyring.forget(user.id)
+    // The plan stays in this browser, as the text above the button promises, but belongs to no account any more.
+    // Another account's hidden plan stays that account's.
+    if (sync.getState().kind === 'foreign_plan') sync.endSession()
+    else sync.stop()
+    void appGradeKeyring.forget(user.id).catch(() => undefined)
     void navigate({ to: '/' })
   }
 
@@ -942,6 +978,7 @@ export function AccountPage() {
         destructive
         onConfirm={() => void deleteAccount()}
       />
+      {signOutDialogs}
     </AuthLayout>
   )
 }

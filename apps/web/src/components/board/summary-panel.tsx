@@ -44,7 +44,7 @@ function CreditBar({
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={total}
-      aria-valuenow={earned}
+      aria-valuenow={Math.min(earned, total)}
       aria-valuetext={t('summary.barValue', {
         earned: formatCredits(earned),
         total: formatCredits(total),
@@ -190,7 +190,10 @@ export function SummaryPanel({ plan, summary }: { plan: Plan; summary: PlanSumma
             other two. The negative margin puts the scrollbar into the card's padding. */}
         <ul
           ref={areaListRef}
-          className="-mr-2 mt-2 grid min-h-0 flex-1 grid-cols-[repeat(var(--area-columns,1),minmax(0,1fr))] content-start gap-x-6 gap-y-2.5 overflow-y-auto pr-2 max-lg:max-h-72 print:mt-1 print:max-h-none print:grid-cols-2 print:gap-x-4 print:gap-y-1 print:overflow-visible"
+          aria-label={t('summary.areas')}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: nothing inside is focusable, so keyboard users scroll it here
+          tabIndex={0}
+          className="-mr-2 mt-2 grid min-h-0 flex-1 grid-cols-[repeat(var(--area-columns,1),minmax(0,1fr))] content-start gap-x-6 gap-y-2.5 overflow-y-auto pr-2 focus-visible:outline-2 focus-visible:outline-indigo-500 max-lg:max-h-72 print:mt-1 print:max-h-none print:grid-cols-2 print:gap-x-4 print:gap-y-1 print:overflow-visible"
         >
           {summary.areas.map((area) => {
             const planned = area.plannedCredits + area.placeholderCredits

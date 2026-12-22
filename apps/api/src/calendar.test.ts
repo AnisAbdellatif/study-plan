@@ -1,15 +1,15 @@
 import { readFileSync } from 'node:fs'
 import type { CalendarOverview } from '@study-plan/shared'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import postgres from 'postgres'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app.ts'
 import { createAuth } from './auth.ts'
 import { encryptSourceUrl } from './calendar/secrets.ts'
 import { runCalendarSync } from './calendar/sync.ts'
 import { loadConfig } from './config.ts'
 import { type DatabaseConnection, openDatabase } from './db/connection.ts'
-import { calendar, calendarSource, user } from './db/schema.ts'
+import { calendar, calendarFeed, calendarSource, user } from './db/schema.ts'
 import { createMemoryMailer } from './mail.ts'
 
 /**
@@ -59,9 +59,18 @@ const SECOND = [
 ].join('\r\n')
 
 /** What the fake Stud.IP answers next, and which links it was asked for. The second link has its own calendar. */
-const upstream = { body: SAMPLE, status: 200, requested: [] as string[] }
+const upstream = {
+  body: SAMPLE,
+  status: 200,
+  requested: [] as string[],
+  /** What happens while the next request is on its way. */
+  during: null as (() => Promise<unknown>) | null,
+}
 const fetcher = async (url: string) => {
   upstream.requested.push(url)
+  const during = upstream.during
+  upstream.during = null
+  await during?.()
   return new Response(url === SECOND_LINK ? SECOND : upstream.body, { status: upstream.status })
 }
 
@@ -581,13 +590,18 @@ describe('link checks and feed caching', () => {
     const replace = () =>
       call(`/api/calendar/sources/${sources[0]?.id}`, { method: 'PUT', cookie, body: { url: LINK } })
     await new Promise((resolve) => setTimeout(resolve, 5))
+    // Fetching the same dates again changes nothing for subscribers.
     expect((await replace()).status).toBe(200)
+    expect((await app.request(path, { headers: { 'if-none-match': etag } })).status).toBe(304)
+    upstream.body = SAMPLE.replace('Audimax', 'Kleiner Hörsaal')
+    expect((await replace()).status).toBe(200)
+    upstream.body = SAMPLE
     const changed = await app.request(path, { headers: { 'if-none-match': etag } })
     expect(changed.status).toBe(200)
     expect(changed.headers.get('etag')).not.toBe(etag)
 
     // Ten checks per ten minutes, the POST included.
-    for (let check = 3; check <= 10; check++) expect((await replace()).status).toBe(200)
+    for (let check = 4; check <= 10; check++) expect((await replace()).status).toBe(200)
     const requested = upstream.requested.length
     const limited = await replace()
     expect(limited.status).toBe(429)
@@ -628,5 +642,263 @@ describe('calendar sync', () => {
     const run = await runCalendarSync({ db: connection.db, mailer, config, fetcher }, now)
     expect(upstream.requested).toEqual([healthy])
     expect(run).toEqual({ updated: 1, failed: 0 })
+  })
+})
+
+describe('changes that happen at the same time', () => {
+  type Source = CalendarOverview['sources'][number]
+
+  /** A student with one link, and shortcuts for what the calendar page sends. */
+  async function student(name: string) {
+    const cookie = await registerVerifiedUser(`${name}@example.org`)
+    const request = (path: string, method: string, body?: unknown) =>
+      call(`/api/calendar${path}`, { method, cookie, body })
+    const overview = async () => json<CalendarOverview>(await request('', 'GET'))
+    const added = await json<CalendarOverview>(await request('/sources', 'POST', { url: LINK }))
+    const [source] = added.sources
+    if (!source || !added.display) throw new Error('no link')
+    return { request, overview, source, display: added.display }
+  }
+
+  /** Lets the link be fetched by hand again. */
+  const makeDue = (id: string) =>
+    connection.db.update(calendarSource).set({ lastFetchedAt: null }).where(eq(calendarSource.id, id))
+
+  /** Holds the next answer back until all these links were asked for, so the requests overlap. */
+  const overlap = (count: number) => {
+    upstream.requested = []
+    upstream.during = () => vi.waitFor(() => expect(upstream.requested).toHaveLength(count))
+  }
+
+  it.each([200, 500])(
+    'drops a refresh of an address the student replaced meanwhile (answer %i)',
+    async (status) => {
+      const { request, overview, source } = await student(`ersetzt-${status}`)
+      await makeDue(source.id)
+      upstream.during = async () => {
+        await request(`/sources/${source.id}`, 'PUT', { url: SECOND_LINK })
+        upstream.status = status
+      }
+      expect((await request('/refresh', 'POST')).status).toBe(200)
+      upstream.status = 200
+      const [after] = (await overview()).sources
+      expect(after).toMatchObject({ status: 'ok', error: null })
+      expect(after?.events).toHaveLength(2)
+    },
+  )
+
+  it('keeps choices saved while a new address is being checked', async () => {
+    const { request, overview, source } = await student('auswahl')
+    upstream.during = async () =>
+      request(`/sources/${source.id}/selection`, 'PUT', {
+        ...source.selection,
+        excludedSubjects: ['Rechnernetze'],
+      })
+    expect((await request(`/sources/${source.id}`, 'PUT', { url: SECOND_LINK })).status).toBe(200)
+    expect((await overview()).sources[0]?.selection.excludedSubjects).toEqual(['Rechnernetze'])
+  })
+
+  it('lets calendars of single subjects follow courses that move to another subject', async () => {
+    const { request, overview, source } = await student('umziehen')
+    const added = await json<CalendarOverview>(await request('/sources', 'POST', { url: SECOND_LINK }))
+    const second = added.sources[1]
+    if (!second) throw new Error('no second link')
+    const add = (name: string, sources: string[], subjects: string[] | null) =>
+      request('/feeds', 'POST', { name, sources, subjects })
+    await add('Netze', [source.id], ['Rechnernetze'])
+    await add('Mix', [source.id, second.id], ['Rechnernetze', 'Compilerbau'])
+    await add('Andere', [second.id], ['Rechnernetze'])
+    const subjectsOf = async () => {
+      const { feeds } = await overview()
+      return Object.fromEntries(feeds.map((feed) => [feed.name, feed.subjects]))
+    }
+
+    const courses = [
+      ...new Set(source.events.flatMap((e) => (e.subject === 'Rechnernetze' ? [e.course] : []))),
+    ]
+    expect(courses.length).toBeGreaterThan(1)
+    const group = (moved: string[], subject: string) =>
+      request(`/sources/${source.id}/selection`, 'PUT', {
+        ...source.selection,
+        courseSubjects: Object.fromEntries(moved.map((course) => [course, subject])),
+      })
+
+    // One of its courses stays, so the subject does too.
+    expect((await group(courses.slice(1), 'Netze')).status).toBe(200)
+    expect((await subjectsOf()).Netze).toEqual(['Rechnernetze'])
+
+    expect((await group(courses, 'Netze')).status).toBe(200)
+    const after = await subjectsOf()
+    expect(after.Netze).toEqual(['Netze'])
+    expect(after.Mix).toEqual(['Netze', 'Compilerbau'])
+    expect(after.Andere).toEqual(['Rechnernetze'])
+    expect(after.Stundenplan).toBeNull()
+
+    await group([], '')
+    expect((await subjectsOf()).Netze).toEqual(['Rechnernetze'])
+  })
+
+  it('applies only what a page changed when it says what it started from', async () => {
+    const { request, overview, source, display } = await student('zwei-fenster')
+    const base = source.selection
+    const save = (change: Partial<Source['selection']>) =>
+      request(`/sources/${source.id}/selection`, 'PUT', { ...base, ...change, base })
+    expect((await save({ excludedCourses: ['Vorlesung: Rechnernetze'] })).status).toBe(200)
+    const renamed = { ...base.subjects, Rechnernetze: { ...base.subjects.Rechnernetze, shortName: 'RN' } }
+    expect((await save({ subjects: renamed })).status).toBe(200)
+    const [after] = (await overview()).sources
+    expect(after?.selection.excludedCourses).toEqual(['Vorlesung: Rechnernetze'])
+    expect(after?.selection.subjects.Rechnernetze?.shortName).toBe('RN')
+
+    // The alerts were turned off from an e-mail while the page was open.
+    const open = { ...display, changeAlerts: true }
+    await request('/display', 'PUT', display)
+    const saved = await request('/display', 'PUT', { ...open, showKind: false, base: open })
+    expect(await json(saved)).toEqual({ ...display, showKind: false, changeAlerts: false })
+  })
+
+  it('adds a link once when it is sent twice, and never more than four', async () => {
+    const { request, overview } = await student('doppelt')
+    const add = (url: string) => request('/sources', 'POST', { url })
+    const statuses = async (urls: string[]) => {
+      overlap(urls.length)
+      return (await Promise.all(urls.map(add))).map((response) => response.status).sort()
+    }
+    expect(await statuses([SECOND_LINK, SECOND_LINK])).toEqual([201, 409])
+    const more = ['Aa11Bb22', 'Cc33Dd44', 'Ee55Ff66'].map((key) => LINK.replace('Ab12Cd34', key))
+    expect(await statuses(more)).toEqual([201, 201, 409])
+    const { sources, feeds } = await overview()
+    expect(sources).toHaveLength(4)
+    // Every stored link came with its feed.
+    expect(feeds.map((feed) => feed.sources)).toEqual(
+      expect.arrayContaining(sources.map((source) => [source.id])),
+    )
+  })
+
+  it('stores a link only together with its feed, so the student can try again', async () => {
+    const { request, overview } = await student('halb')
+    await connection.db.execute(
+      sql`ALTER TABLE calendar_feed ADD CONSTRAINT no_second CHECK (name <> 'Zweitfach')`,
+    )
+    const add = () => request('/sources', 'POST', { url: SECOND_LINK, label: 'Zweitfach' })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await add()).status).toBe(500)
+    logged.mockRestore()
+    await connection.db.execute(sql`ALTER TABLE calendar_feed DROP CONSTRAINT no_second`)
+    expect((await overview()).sources).toHaveLength(1)
+    expect((await add()).status).toBe(201)
+  })
+
+  it('keeps the feed limit and gives every new link another address', async () => {
+    const { request, overview, source } = await student('viele-feeds')
+    const [account] = await connection.db
+      .select({ userId: calendarSource.userId })
+      .from(calendarSource)
+      .where(eq(calendarSource.id, source.id))
+    await connection.db.insert(calendarFeed).values(
+      Array.from({ length: 28 }, (_, index) => ({
+        userId: account?.userId ?? '',
+        name: `Feed ${index}`,
+        sourceIds: [source.id],
+      })),
+    )
+    const add = () => request('/feeds', 'POST', { name: 'Neu', sources: [source.id], subjects: null })
+    expect((await Promise.all([add(), add()])).map((response) => response.status).sort()).toEqual([201, 409])
+
+    const [feed] = (await overview()).feeds
+    const renew = async () => json<{ url: string }>(await request(`/feeds/${feed?.id}/new-link`, 'POST'))
+    const urls = (await Promise.all([renew(), renew()])).map(({ url }) => url)
+    expect(new Set([feed?.url, ...urls]).size).toBe(3)
+  })
+
+  it('removes a link’s entries from the change list and keeps those of other links', async () => {
+    const { request, source } = await student('aenderungen')
+    const { sources } = await json<CalendarOverview>(await request('/sources', 'POST', { url: SECOND_LINK }))
+    const second = sources[1]
+    const [event] = source.events
+    if (!second || !event) throw new Error('no second link')
+    const change = (sourceId: string) => ({
+      ...event,
+      kind: 'removed' as const,
+      detectedAt: event.start,
+      sourceId,
+    })
+    const [account] = await connection.db
+      .select({ userId: calendarSource.userId })
+      .from(calendarSource)
+      .where(eq(calendarSource.id, source.id))
+    await connection.db
+      .update(calendar)
+      .set({ changes: [change(source.id), change(second.id)] })
+      .where(eq(calendar.userId, account?.userId ?? ''))
+    const left = await json<CalendarOverview>(await request(`/sources/${source.id}`, 'DELETE'))
+    expect(left.changes.map((entry) => entry.sourceId)).toEqual([second.id])
+    expect((await request(`/sources/${source.id}`, 'DELETE')).status).toBe(404)
+  })
+
+  it('fetches all links at once by hand', async () => {
+    const { request } = await student('gleichzeitig')
+    const { sources } = await json<CalendarOverview>(await request('/sources', 'POST', { url: SECOND_LINK }))
+    for (const { id } of sources) await makeDue(id)
+    overlap(2)
+    const after = await json<CalendarOverview>(await request('/refresh', 'POST'))
+    expect(after.sources.map(({ status }) => status)).toEqual(['ok', 'ok'])
+  })
+
+  it('shows whole days as dates in feeds', async () => {
+    const { request, overview, source } = await student('ganztags')
+    upstream.body = [
+      'BEGIN:VCALENDAR',
+      'BEGIN:VEVENT',
+      'UID:frei@example.org',
+      'SUMMARY:Vorlesungsfrei',
+      'DTSTART;VALUE=DATE:20261025',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n')
+    await request(`/sources/${source.id}`, 'PUT', { url: LINK })
+    upstream.body = SAMPLE
+    const body = await (await app.request(feedPath((await overview()).feeds[0]?.url ?? ''))).text()
+    expect(body).toContain('DTSTART;VALUE=DATE:20261025\r\nDTEND;VALUE=DATE:20261026\r\n')
+  })
+
+  it('believes an empty calendar only after three empty answers in a row', async () => {
+    const { request, overview, source } = await student('leer')
+    const sync = async (body: string, status = 200) => {
+      await makeDue(source.id)
+      Object.assign(upstream, { body, status })
+      await request('/refresh', 'POST')
+      Object.assign(upstream, { body: SAMPLE, status: 200 })
+      const [after] = (await overview()).sources
+      return [after?.error, after?.events.length]
+    }
+    const empty = 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'
+    // Failures before or in between say nothing about the dates.
+    expect(await sync('', 500)).toEqual(['unreachable', 21])
+    expect(await sync('', 500)).toEqual(['unreachable', 21])
+    expect(await sync(empty)).toEqual(['empty', 21])
+    expect(await sync(empty)).toEqual(['empty', 21])
+    expect(await sync('', 500)).toEqual(['unreachable', 21])
+    expect(await sync(empty)).toEqual(['empty', 21])
+    expect(await sync(empty)).toEqual(['empty', 21])
+    expect(await sync(empty)).toEqual([null, 0])
+  })
+
+  it('syncs the other links when one breaks, without logging its dates', async () => {
+    const broken = await student('kaputt')
+    const healthy = await student('heil')
+    await connection.db.update(calendarSource).set({ lastFetchedAt: new Date() })
+    await connection.db
+      .update(calendarSource)
+      .set({ events: { geheim: 'Geheime Vorlesung' } as never })
+      .where(eq(calendarSource.id, broken.source.id))
+    await makeDue(broken.source.id)
+    await makeDue(healthy.source.id)
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const run = await runCalendarSync({ db: connection.db, mailer, config, fetcher })
+    const messages = logged.mock.calls.flat().map(String)
+    logged.mockRestore()
+    expect(run).toEqual({ updated: 1, failed: 1 })
+    expect(messages).toEqual([expect.stringMatching(/^\[calendar\] refresh failed: \w+$/)])
   })
 })

@@ -1,7 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { ArrowLeft } from 'lucide-react'
-import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from 'react'
+import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BrandMark } from '../components/brand-logo.tsx'
 import { AdminPresetsSection } from '../components/presets/admin-presets-section.tsx'
@@ -20,13 +20,15 @@ import {
 } from '../lib/api.ts'
 import { ChatSettingsSection } from './admin-chat-section.tsx'
 import { ChatUsageSection } from './admin-chat-usage.tsx'
+import { LoadError } from './admin-load-error.tsx'
 import { MailSection } from './admin-mail-section.tsx'
 import { PlanLimitDialog, PlanLimitSection } from './admin-plan-limits.tsx'
 import { ADMIN_TABS, type AdminTab, isAdminTab } from './admin-tabs.ts'
 
-const cardClass = 'rounded-xl bg-white p-4 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800'
+const cardFrameClass = 'rounded-xl bg-white ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800'
+const cardClass = `${cardFrameClass} p-4`
 const inputClass =
-  'mt-1 h-10 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
+  'mt-1 h-10 w-full rounded-lg bg-white px-3 text-base ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 sm:text-sm dark:bg-zinc-950 dark:ring-zinc-700'
 
 // Same look as the back link on the legal pages, see apps/web/src/legal/legal-page.tsx.
 const backLinkClass =
@@ -97,8 +99,15 @@ function Overview({ stats }: { stats: AdminStats }) {
           detail={t('overview.remindersDetail', { sent: formatNumber(stats.reminders.sentLast30Days) })}
         />
       </div>
-      <div className={`${cardClass} overflow-x-auto`}>
-        <h3 className="text-sm font-semibold">{t('overview.byPreset')}</h3>
+      <section
+        aria-labelledby="admin-by-preset"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users scroll the wide table with the arrow keys
+        tabIndex={0}
+        className={`${cardClass} overflow-x-auto focus-visible:outline-2 focus-visible:outline-indigo-500`}
+      >
+        <h3 id="admin-by-preset" className="text-sm font-semibold">
+          {t('overview.byPreset')}
+        </h3>
         {stats.plans.byPreset.length === 0 ? (
           <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{t('overview.byPresetEmpty')}</p>
         ) : (
@@ -113,7 +122,7 @@ function Overview({ stats }: { stats: AdminStats }) {
             <tbody>
               {stats.plans.byPreset.map((row) => (
                 <tr
-                  key={`${row.presetId}|${row.poVersion}`}
+                  key={[row.presetId, row.programmeName, row.universityName, row.poVersion].join('|')}
                   className="border-t border-zinc-200 dark:border-zinc-800"
                 >
                   <td className="py-1.5 pr-4">
@@ -134,7 +143,7 @@ function Overview({ stats }: { stats: AdminStats }) {
             </tbody>
           </table>
         )}
-      </div>
+      </section>
     </section>
   )
 }
@@ -326,6 +335,8 @@ function Accounts({ viewer, selfEmail, version, onChanged }: SectionProps) {
   const [query, setQuery] = useState('')
   const [activeQuery, setActiveQuery] = useState('')
   const [users, setUsers] = useState<AdminUser[] | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const [searching, setSearching] = useState(false)
   const [limitFor, setLimitFor] = useState<AdminUser | null>(null)
   const [defaultLimit, setDefaultLimit] = useState<number | null>(null)
@@ -366,17 +377,19 @@ function Accounts({ viewer, selfEmail, version, onChanged }: SectionProps) {
     }
   }
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version reloads the list after a change.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version or attempt loads the list again.
   useEffect(() => {
     let active = true
     setSearching(true)
     adminApi
       .users(activeQuery)
       .then((next) => {
-        if (active) setUsers(next)
+        if (!active) return
+        setUsers(next)
+        setLoadFailed(false)
       })
       .catch(() => {
-        if (active) setMessage({ tone: 'error', text: t('accounts.loadError') })
+        if (active) setLoadFailed(true)
       })
       .finally(() => {
         if (active) setSearching(false)
@@ -384,7 +397,7 @@ function Accounts({ viewer, selfEmail, version, onChanged }: SectionProps) {
     return () => {
       active = false
     }
-  }, [activeQuery, version, setMessage, t])
+  }, [activeQuery, version, attempt])
 
   const search = (event: FormEvent) => {
     event.preventDefault()
@@ -416,9 +429,14 @@ function Accounts({ viewer, selfEmail, version, onChanged }: SectionProps) {
       </form>
       {progress}
       <StatusMessage message={message} />
-      <div className={`${cardClass} overflow-x-auto p-0`}>
+      {loadFailed ? (
+        <LoadError onRetry={() => setAttempt((current) => current + 1)}>{t('accounts.loadError')}</LoadError>
+      ) : null}
+      <div className={`${cardFrameClass} overflow-x-auto`}>
         {users === null ? (
-          <LoadingText className="p-4">{t('loading', { ns: 'common' })}</LoadingText>
+          loadFailed ? null : (
+            <LoadingText className="p-4">{t('loading', { ns: 'common' })}</LoadingText>
+          )
         ) : users.length === 0 ? (
           <p className="p-4 text-sm text-zinc-600 dark:text-zinc-400">{t('accounts.empty')}</p>
         ) : (
@@ -681,23 +699,27 @@ function CreateAdminForm({ onCreated }: { onCreated: () => void }) {
 function AdminTeam({ viewer, selfEmail, version, onChanged }: SectionProps) {
   const { t } = useTranslation('admin')
   const [admins, setAdmins] = useState<AdminUser[] | null>(null)
-  const { message, setMessage, request, dialog, progress, busy } = useAccountActions(onChanged)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const { message, request, dialog, progress, busy } = useAccountActions(onChanged)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version reloads the list after a change.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version or attempt loads the list again.
   useEffect(() => {
     let active = true
     adminApi
       .users('', { adminsOnly: true })
       .then((next) => {
-        if (active) setAdmins(next)
+        if (!active) return
+        setAdmins(next)
+        setLoadFailed(false)
       })
       .catch(() => {
-        if (active) setMessage({ tone: 'error', text: t('team.loadError') })
+        if (active) setLoadFailed(true)
       })
     return () => {
       active = false
     }
-  }, [version, setMessage, t])
+  }, [version, attempt])
 
   return (
     <section aria-labelledby="admin-team" className="space-y-3">
@@ -707,9 +729,14 @@ function AdminTeam({ viewer, selfEmail, version, onChanged }: SectionProps) {
       <p className="text-sm text-zinc-600 dark:text-zinc-400">{t('team.intro')}</p>
       {progress}
       <StatusMessage message={message} />
-      <div className={cardClass}>
+      <div className={`${cardClass} space-y-2`}>
+        {loadFailed ? (
+          <LoadError onRetry={() => setAttempt((current) => current + 1)}>{t('team.loadError')}</LoadError>
+        ) : null}
         {admins === null ? (
-          <LoadingText>{t('loading', { ns: 'common' })}</LoadingText>
+          loadFailed ? null : (
+            <LoadingText>{t('loading', { ns: 'common' })}</LoadingText>
+          )
         ) : (
           <ul className="divide-y divide-zinc-200 text-sm dark:divide-zinc-800">
             {admins.map((admin) => {
@@ -813,8 +840,12 @@ export function AdminPage() {
     void navigate({ to: '/admin', search: value === 'overview' ? {} : { tab: value }, replace: true })
   }
 
+  const latestRefresh = useRef(0)
   const refresh = useCallback(async () => {
+    latestRefresh.current += 1
+    const request = latestRefresh.current
     const [nextStats, nextAudit] = await Promise.all([adminApi.stats(), adminApi.audit()])
+    if (request !== latestRefresh.current) return
     setStats(nextStats)
     setAudit(nextAudit)
   }, [])
@@ -927,6 +958,6 @@ export function AdminPage() {
 }
 
 const tabClass =
-  '-mb-px shrink-0 border-b-2 border-transparent px-3 py-2.5 text-sm font-medium whitespace-nowrap text-zinc-600 outline-none hover:text-zinc-900 focus-visible:rounded-t-md focus-visible:bg-zinc-100 aria-selected:border-indigo-600 aria-selected:text-indigo-700 dark:text-zinc-400 dark:hover:text-zinc-100 dark:focus-visible:bg-zinc-800 dark:aria-selected:border-indigo-400 dark:aria-selected:text-indigo-300'
+  '-mb-px shrink-0 border-b-2 border-transparent px-3 py-2.5 text-sm font-medium whitespace-nowrap text-zinc-600 hover:text-zinc-900 focus-visible:rounded-t-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500 aria-selected:border-indigo-600 aria-selected:text-indigo-700 dark:text-zinc-400 dark:hover:text-zinc-100 dark:aria-selected:border-indigo-400 dark:aria-selected:text-indigo-300'
 const panelClass =
   'space-y-8 rounded-lg outline-none focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-500'

@@ -49,6 +49,8 @@ export const issues = {
   recognitionWithoutResult:
     '{{name}} ist anerkannt, aber noch ohne Ergebnis. Trag die anerkannte Note oder „bestanden“ ein, damit die Leistungspunkte zählen.',
   recognitionWithoutResultCard: 'Anerkannt, Ergebnis fehlt',
-  leaveSemesterModules:
+  leaveSemesterModules_one:
     '{{term}} ist ein Urlaubssemester, trotzdem ist dort {{names}} eingeplant. Ob Prüfungen im Urlaubssemester erlaubt sind, regelt deine Prüfungsordnung.',
+  leaveSemesterModules_other:
+    '{{term}} ist ein Urlaubssemester, trotzdem sind dort {{names}} eingeplant. Ob Prüfungen im Urlaubssemester erlaubt sind, regelt deine Prüfungsordnung.',
 }

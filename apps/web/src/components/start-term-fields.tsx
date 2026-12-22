@@ -5,7 +5,7 @@ import { currentLocale } from '../i18n/index.ts'
 
 /** A form field without outer spacing, for fields that sit in a row next to other controls. */
 const fieldBaseClass =
-  'h-10 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
+  'h-10 w-full rounded-lg bg-white px-3 text-base ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 sm:text-sm dark:bg-zinc-950 dark:ring-zinc-700'
 /** A form field below its label. */
 export const fieldClass = `mt-1 ${fieldBaseClass}`
 

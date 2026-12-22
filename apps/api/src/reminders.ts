@@ -1,13 +1,23 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { addDays, dueReminders, type PlanModule, parseGuestDocument } from '@study-plan/shared'
-import { and, eq, inArray, lt } from 'drizzle-orm'
+import {
+  addDays,
+  dueReminders,
+  type PlanModule,
+  parseGuestDocument,
+  REMINDER_LEAD_DAYS,
+} from '@study-plan/shared'
+import { and, eq, inArray, lt, sql } from 'drizzle-orm'
+import { purgeChatUsage } from './chat/settings.ts'
 import type { Config } from './config.ts'
 import type { Database } from './db/connection.ts'
 import { notificationSetting, plan, reminderDelivery, user } from './db/schema.ts'
+import { loggableError } from './logging.ts'
 import { type Mailer, mailLocale, type ReminderItem, reminderMail } from './mail.ts'
 
 /** Delivery records are kept this many days after the deadline, then purged. */
 const DELIVERY_RETENTION_DAYS = 30
+/** The longest withdrawal period the plan schema allows. */
+const MAX_WITHDRAWAL_DAYS = 60
 
 export const UNSUBSCRIBE_PATH = '/api/notifications/unsubscribe'
 
@@ -70,36 +80,44 @@ export async function runReminders(
   now: Date = new Date(),
 ): Promise<ReminderRun> {
   const today = berlinDate(now)
+  // Also here, because the calendar sync that clears old chat counters can be switched off.
+  await purgeChatUsage(db, now)
   await db
     .delete(reminderDelivery)
     .where(lt(reminderDelivery.eventDate, addDays(today, -DELIVERY_RETENTION_DAYS)))
 
+  // The database picks the plans with an exam date near enough to be due, so most plans are never loaded.
+  const examsUntil = addDays(today, MAX_WITHDRAWAL_DAYS + REMINDER_LEAD_DAYS.withdrawal)
   const rows = await db
-    .select({
-      userId: user.id,
-      email: user.email,
-      locale: user.locale,
-      planId: plan.id,
-      document: plan.document,
-    })
+    .select({ userId: user.id, email: user.email, locale: user.locale, planId: plan.id })
     .from(notificationSetting)
     .innerJoin(user, eq(notificationSetting.userId, user.id))
     .innerJoin(plan, eq(plan.userId, user.id))
-    .where(and(eq(notificationSetting.examReminders, true), eq(user.emailVerified, true)))
+    .where(
+      and(
+        eq(notificationSetting.examReminders, true),
+        eq(user.emailVerified, true),
+        sql`jsonb_path_exists(${plan.document}, '$.plan.modules[*].examDate ? (@ >= $from && @ <= $until)', jsonb_build_object('from', ${today}::text, 'until', ${examsUntil}::text))`,
+      ),
+    )
 
-  const byUser = new Map<string, { email: string; locale: string; plans: typeof rows }>()
+  const byUser = new Map<string, { email: string; locale: string; planIds: string[] }>()
   for (const row of rows) {
-    const entry = byUser.get(row.userId) ?? { email: row.email, locale: row.locale, plans: [] }
-    entry.plans.push(row)
+    const entry = byUser.get(row.userId) ?? { email: row.email, locale: row.locale, planIds: [] }
+    entry.planIds.push(row.planId)
     byUser.set(row.userId, entry)
   }
 
   const run: ReminderRun = { mailsSent: 0, failures: 0 }
-  for (const [userId, { email, locale, plans }] of byUser) {
+  for (const [userId, { email, locale, planIds }] of byUser) {
     const claimed: string[] = []
     // One student's plan that cannot be claimed or mailed must not stop the reminders of everyone after them.
     try {
       const items = new Map<string, ReminderItem>()
+      const plans = await db
+        .select({ planId: plan.id, document: plan.document })
+        .from(plan)
+        .where(inArray(plan.id, planIds))
       for (const row of plans) {
         const parsed = parseGuestDocument(row.document)
         if (!parsed.success) continue
@@ -140,33 +158,41 @@ export async function runReminders(
     } catch (error) {
       run.failures++
       if (claimed.length > 0) await db.delete(reminderDelivery).where(inArray(reminderDelivery.id, claimed))
-      console.error('[reminders] student skipped, will retry on the next run', error)
+      console.error('[reminders] student skipped, will retry on the next run', loggableError(error))
     }
   }
   return run
 }
 
-/** Runs reminders shortly after startup and then every `intervalMs`. Returns a function that stops it. */
-export function startReminderScheduler(dependencies: ReminderDependencies, intervalMs: number): () => void {
-  let running = false
-  const tick = async () => {
-    if (running) return
-    running = true
+/**
+ * Runs reminders shortly after startup and then every `intervalMs`. Returns a function that stops it and waits for
+ * a run in progress: a deadline that is claimed but not mailed yet would otherwise never be mailed.
+ */
+export function startReminderScheduler(
+  dependencies: ReminderDependencies,
+  intervalMs: number,
+): () => Promise<void> {
+  let running: Promise<void> | undefined
+  const run = async () => {
     try {
-      const run = await runReminders(dependencies)
-      if (run.mailsSent > 0 || run.failures > 0) {
-        console.info(`[reminders] ${run.mailsSent} e-mails sent, ${run.failures} failed`)
+      const { mailsSent, failures } = await runReminders(dependencies)
+      if (mailsSent > 0 || failures > 0) {
+        console.info(`[reminders] ${mailsSent} e-mails sent, ${failures} failed`)
       }
     } catch (error) {
-      console.error('[reminders] run failed', error)
-    } finally {
-      running = false
+      console.error('[reminders] run failed', loggableError(error))
     }
+  }
+  const tick = () => {
+    running ??= run().finally(() => {
+      running = undefined
+    })
   }
   const first = setTimeout(tick, 10_000)
   const timer = setInterval(tick, intervalMs)
-  return () => {
+  return async () => {
     clearTimeout(first)
     clearInterval(timer)
+    await running
   }
 }

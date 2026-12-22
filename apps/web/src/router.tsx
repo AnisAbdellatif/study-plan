@@ -7,7 +7,9 @@ import {
   lazyRouteComponent,
   Outlet,
   useMatches,
+  useRouterState,
 } from '@tanstack/react-router'
+import { type ReactNode, Suspense, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AccountSyncProvider } from './components/account-sync.tsx'
 import { AnnouncerProvider } from './components/announcer.tsx'
@@ -16,13 +18,15 @@ import { SiteFooter } from './components/site-footer.tsx'
 import { SiteHeader } from './components/site-header.tsx'
 import { Button } from './components/ui/button.tsx'
 import { LoadingText } from './components/ui/spinner.tsx'
+import { namespacesFor } from './i18n/resources.ts'
 import { useDocumentTitle } from './lib/use-document-title.ts'
 import { validateAdminSearch } from './routes/admin-tabs.ts'
-import { BoardPage } from './routes/board-page.tsx'
+import { BoardPage, validateBoardSearch } from './routes/board-page.tsx'
 import { LandingPage } from './routes/landing-page.tsx'
 import { validatePrintSearch } from './routes/print-options.ts'
 import { validateStartSearch } from './routes/start-methods.ts'
 import { StartPage } from './routes/start-page.tsx'
+import { useGuestState } from './store/guest-store.ts'
 
 // The board and the start page are where almost every visit begins, so they ship in the main bundle. Every other
 // page is loaded when it is first opened (or when a link to it is hovered).
@@ -81,6 +85,40 @@ function RouteTitle() {
   return page ? <PageTitle page={page} /> : null
 }
 
+/** Holds a page back until its messages are there; the first page's are loaded before the app renders. */
+function PageMessages({ children }: { children: ReactNode }) {
+  const pathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? '/' })
+  const { plan } = useGuestState()
+  const needed = namespacesFor(pathname, plan !== null)
+  const { i18n } = useTranslation(needed)
+  // i18next counts a failed download as loaded and would show the message keys; the error page offers a reload.
+  if (needed.some((namespace) => !i18n.hasResourceBundle(i18n.language, namespace))) {
+    throw new Error('Loading chunk failed: messages')
+  }
+  return children
+}
+
+/**
+ * After a page change, moves focus to the new heading; the link that was used is often gone. Sits next to the page, so
+ * it waits with it for its messages.
+ */
+function PageFocus() {
+  const pathname = useRouterState({ select: (state) => state.resolvedLocation?.pathname })
+  const previous = useRef(pathname)
+  useEffect(() => {
+    const from = previous.current
+    previous.current = pathname
+    if (from === undefined || from === pathname) return
+    // A page or dialog that placed the focus itself keeps it.
+    if (document.activeElement?.closest('main, [role="dialog"], [role="alertdialog"]')) return
+    const target = document.querySelector<HTMLElement>('h1') ?? document.querySelector('main')
+    if (!target) return
+    target.tabIndex = -1
+    target.focus()
+  }, [pathname])
+  return null
+}
+
 /** Moves focus past the header; pages each render their own main element. */
 function SkipLink() {
   const { t } = useTranslation('common')
@@ -109,17 +147,22 @@ const isStaleChunk = (error: unknown) =>
   )
 
 function RouteError({ error }: ErrorComponentProps) {
-  const { t } = useTranslation('common')
+  const { i18n } = useTranslation('common')
+  // The messages of the chosen language may be what failed to load.
+  const lng = [i18n.language, 'de', 'en'].find((language) => i18n.hasResourceBundle(language, 'common'))
+  const t = i18n.getFixedT(lng ?? i18n.language, 'common')
   return (
-    <div role="alert" className="mx-auto max-w-md space-y-4 px-4 py-16 text-center">
-      <h1 className="text-xl font-semibold">{t('routeError.title')}</h1>
-      <p className="text-sm text-zinc-600 dark:text-zinc-400">
-        {t(isStaleChunk(error) ? 'routeError.stale' : 'routeError.body')}
-      </p>
-      <Button variant="primary" onClick={() => window.location.reload()}>
-        {t('routeError.reload')}
-      </Button>
-    </div>
+    <main className="mx-auto max-w-md px-4 py-16 text-center">
+      <div role="alert" className="space-y-4">
+        <h1 className="text-xl font-semibold">{t('routeError.title')}</h1>
+        <p className="text-sm text-zinc-600 dark:text-zinc-400">
+          {t(isStaleChunk(error) ? 'routeError.stale' : 'routeError.body')}
+        </p>
+        <Button variant="primary" onClick={() => window.location.reload()}>
+          {t('routeError.reload')}
+        </Button>
+      </div>
+    </main>
   )
 }
 
@@ -141,7 +184,11 @@ function RouteNotFound() {
 
 function RoutePending() {
   const { t } = useTranslation('common')
-  return <LoadingText className="justify-center py-16">{t('loading')}</LoadingText>
+  return (
+    <main>
+      <LoadingText className="justify-center py-16">{t('loading')}</LoadingText>
+    </main>
+  )
 }
 
 const rootRoute = createRootRoute({
@@ -154,7 +201,12 @@ const rootRoute = createRootRoute({
         <div className="flex min-h-dvh flex-col">
           <SiteHeader />
           <div className="flex-1">
-            <Outlet />
+            <Suspense fallback={<RoutePending />}>
+              <PageMessages>
+                <Outlet />
+                <PageFocus />
+              </PageMessages>
+            </Suspense>
           </div>
           <SiteFooter />
         </div>
@@ -168,6 +220,7 @@ const boardRoute = createRoute({
   staticData: { title: 'plan' },
   getParentRoute: () => rootRoute,
   path: '/',
+  validateSearch: validateBoardSearch,
   component: BoardPage,
 })
 const startRoute = createRoute({

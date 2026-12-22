@@ -36,6 +36,15 @@ export function parseSourceUrl(input: string, allowedHosts: readonly string[]): 
   return { ok: true, url: `https://${host}/dispatch.php/ical/index/${match[1]}`, host }
 }
 
+/** Reads as an error of the link's fetch; the request and its answer share one time limit. */
+const requestError = (error: unknown): FetchResult => ({
+  ok: false,
+  error:
+    error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+      ? 'timeout'
+      : 'unreachable',
+})
+
 export type FetchResult = { ok: true; events: CalendarEvent[] } | { ok: false; error: CalendarFetchError }
 
 export type Fetcher = (input: string, init: RequestInit) => Promise<Response>
@@ -74,9 +83,10 @@ export async function fetchSourceCalendar(url: string, fetcher: Fetcher = fetch)
       },
     })
   } catch (error) {
-    const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
-    return { ok: false, error: timedOut ? 'timeout' : 'unreachable' }
+    return requestError(error)
   }
+  // An unread body would keep its connection open.
+  if (!response.ok) await response.body?.cancel().catch(() => {})
   // Stud.IP answers an unknown or revoked key with 400.
   if (
     response.status === 400 ||
@@ -91,11 +101,13 @@ export async function fetchSourceCalendar(url: string, fetcher: Fetcher = fetch)
   let text: string | null
   try {
     text = await readLimited(response)
-  } catch {
-    return { ok: false, error: 'unreachable' }
+  } catch (error) {
+    return requestError(error)
   }
   if (text === null) return { ok: false, error: 'too_large' }
   const calendar = parseCalendar(text)
   if (!calendar) return { ok: false, error: 'not_a_calendar' }
-  return { ok: true, events: calendar.events.slice(0, MAX_EVENTS).map(toCalendarEvent) }
+  // Leaving some dates out would report them as removed and hide them from the feeds.
+  if (calendar.events.length > MAX_EVENTS) return { ok: false, error: 'too_large' }
+  return { ok: true, events: calendar.events.map(toCalendarEvent) }
 }

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n/index.ts'
 import { createAppRouter } from '../router.tsx'
 import { createGuestStore, GuestStoreContext } from '../store/guest-store.ts'
-import { currentTheme, THEME_STORAGE_KEY } from './theme.ts'
+import { currentTheme, setTheme, THEME_STORAGE_KEY, themeChoice } from './theme.ts'
 
 function renderStart() {
   const router = createAppRouter(createMemoryHistory({ initialEntries: ['/start'] }))
@@ -54,6 +54,30 @@ describe('theme toggle', () => {
     await pick(user, 'Design', 'System')
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBeNull()
     expect(document.documentElement).toHaveClass('dark')
+  })
+
+  it('keeps the choice until the reload when the browser blocks storage', async () => {
+    let systemChanged = () => {}
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: (_: string, listener: () => void) => {
+        systemChanged = listener
+      },
+      removeEventListener: () => {},
+    }))
+    const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('blocked', 'SecurityError')
+    })
+    const user = renderStart()
+    await pick(user, 'Design', 'Dunkel')
+    expect(themeChoice()).toBe('dark')
+    systemChanged()
+    expect(document.documentElement).toHaveClass('dark')
+
+    blocked.mockRestore()
+    setTheme('system')
+    expect(themeChoice()).toBe('system')
+    expect(currentTheme()).toBe('light')
   })
 
   it('is labelled in English', async () => {

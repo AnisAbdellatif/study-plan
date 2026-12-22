@@ -41,6 +41,9 @@ const COLORS = {
   warning: '#b45309',
 }
 
+/** The dark variant's text colours; the light ones above are too dim on a dark card. */
+const DARK = { muted: '#a1a1aa', link: '#7cc4ea', warning: '#fbbf24' }
+
 const FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 const BRAND_FONT = `Outfit, ${FONT}`
 
@@ -69,7 +72,7 @@ function block(item: EmailBlock): string {
         `<a href="${url}" target="_blank" style="display:inline-block;padding:13px 24px;font-family:${FONT};font-size:15px;font-weight:600;line-height:1;color:#ffffff;text-decoration:none;border-radius:8px">${escapeHtml(item.label)}</a>`,
         `</td></tr></table>`,
         `<p class="email-muted" style="margin:0 0 4px;font-family:${FONT};font-size:12px;line-height:1.5;color:${COLORS.muted}">${escapeHtml(item.fallback)}</p>`,
-        `<p style="margin:0 0 16px;font-family:${FONT};font-size:12px;line-height:1.5;word-break:break-all"><a href="${url}" target="_blank" style="color:${COLORS.button};text-decoration:underline">${url}</a></p>`,
+        `<p style="margin:0 0 16px;font-family:${FONT};font-size:12px;line-height:1.5;word-break:break-all"><a class="email-link" href="${url}" target="_blank" style="color:${COLORS.button};text-decoration:underline">${url}</a></p>`,
       ].join('')
     }
     case 'rows': {
@@ -77,9 +80,9 @@ function block(item: EmailBlock): string {
         .map(
           (row) =>
             `<tr><td class="email-border" style="padding:14px 0;border-top:1px solid ${COLORS.border}">` +
-            `<div style="font-family:${FONT};font-size:11px;font-weight:600;letter-spacing:0.05em;text-transform:uppercase;color:${row.tone === 'warning' ? COLORS.warning : COLORS.button}">${escapeHtml(row.label)}</div>` +
+            `<div class="${row.tone === 'warning' ? 'email-warning' : 'email-link'}" style="font-family:${FONT};font-size:11px;font-weight:600;letter-spacing:0.05em;text-transform:uppercase;color:${row.tone === 'warning' ? COLORS.warning : COLORS.button}">${escapeHtml(row.label)}</div>` +
             `<div class="email-text" style="margin-top:2px;font-family:${FONT};font-size:15px;font-weight:600;line-height:1.4;color:${COLORS.text}">${escapeHtml(row.title)}</div>` +
-            `</td><td class="email-border email-text" align="right" valign="bottom" style="padding:14px 0 14px 16px;border-top:1px solid ${COLORS.border};font-family:${FONT};font-size:14px;line-height:1.4;color:${COLORS.text};white-space:nowrap">${escapeHtml(row.value)}</td></tr>`,
+            `</td><td class="email-border email-text" align="right" valign="bottom" style="padding:14px 0 14px 16px;border-top:1px solid ${COLORS.border};font-family:${FONT};font-size:14px;line-height:1.4;color:${COLORS.text}">${escapeHtml(row.value)}</td></tr>`,
         )
         .join('')
       return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:4px 0 20px;border-collapse:collapse">${rows}</table>`
@@ -92,7 +95,7 @@ export function renderEmail(content: EmailContent): string {
   const footerLinks = (content.footerLinks ?? [])
     .map(
       (link) =>
-        `<a href="${escapeHtml(link.url)}" target="_blank" style="color:${COLORS.muted};text-decoration:underline">${escapeHtml(link.label)}</a>`,
+        `<a class="email-muted" href="${escapeHtml(link.url)}" target="_blank" style="color:${COLORS.muted};text-decoration:underline">${escapeHtml(link.label)}</a>`,
     )
     .join(' &nbsp;·&nbsp; ')
   const footerLines = content.footer
@@ -119,7 +122,9 @@ export function renderEmail(content: EmailContent): string {
     .email-page { background-color: #18181b !important; }
     .email-card { background-color: #27272a !important; border-color: #3f3f46 !important; }
     .email-text { color: #f4f4f5 !important; }
-    .email-muted { color: #a1a1aa !important; }
+    .email-muted { color: ${DARK.muted} !important; }
+    .email-link { color: ${DARK.link} !important; }
+    .email-warning { color: ${DARK.warning} !important; }
     .email-border { border-color: #3f3f46 !important; }
   }
 </style>

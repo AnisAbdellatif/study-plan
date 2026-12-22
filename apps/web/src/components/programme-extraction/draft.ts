@@ -4,7 +4,7 @@ import {
   type CustomProgrammeInput,
   parseCustomPreset,
 } from '@study-plan/shared'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { newId } from '../../lib/format.ts'
 
 export type Degree = CustomProgrammeInput['degree']
@@ -80,6 +80,9 @@ export function loadDraft(key: string): ExtractionDraft | null {
   }
 }
 
+/** An answer can be a megabyte of JSON, too much to write on every key press. */
+const SAVE_DELAY_MS = 500
+
 function saveDraft(key: string, draft: ExtractionDraft) {
   try {
     window.sessionStorage.setItem(key, JSON.stringify(draft))
@@ -114,11 +117,32 @@ export function useProgrammeExtraction({
   const [idSuffix] = useState(() => newId().replace(/-/g, '').slice(0, 8))
   const finished = useRef(false)
 
-  useEffect(() => {
-    if (!finished.current) saveDraft(draftKey, draft)
-  }, [draftKey, draft])
+  const unsaved = useRef<ExtractionDraft | null>(null)
 
-  const update = (changes: Partial<ExtractionDraft>) => setDraft((current) => ({ ...current, ...changes }))
+  const flush = useCallback(() => {
+    if (unsaved.current && !finished.current) saveDraft(draftKey, unsaved.current)
+    unsaved.current = null
+  }, [draftKey])
+
+  useEffect(() => {
+    unsaved.current = draft
+    const timer = setTimeout(flush, SAVE_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [draft, flush])
+
+  useEffect(() => {
+    window.addEventListener('pagehide', flush)
+    return () => {
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [flush])
+
+  // Any change makes the last check outdated: its preset carries the details and answer from before.
+  const update = (changes: Partial<ExtractionDraft>) => {
+    setDraft((current) => ({ ...current, ...changes }))
+    setResult(null)
+  }
   const promptFor = draft.promptFor
   const prompt = useMemo(
     () => (promptFor ? buildExtractionPrompt(promptFor, existingModules ? { existingModules } : {}) : ''),
@@ -130,14 +154,8 @@ export function useProgrammeExtraction({
     update,
     result,
     prompt,
-    generate: (input: CustomProgrammeInput) => {
-      update({ promptFor: input })
-      setResult(null)
-    },
-    setAnswer: (answer: string) => {
-      update({ answer })
-      setResult(null)
-    },
+    generate: (input: CustomProgrammeInput) => update({ promptFor: input }),
+    setAnswer: (answer: string) => update({ answer }),
     check: () => {
       if (promptFor) setResult(parseCustomPreset(draft.answer, promptFor, idSuffix))
     },

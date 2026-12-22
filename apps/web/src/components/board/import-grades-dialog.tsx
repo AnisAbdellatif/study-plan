@@ -1,15 +1,15 @@
 import {
-  currentResult,
-  fitImportResult,
+  type AttemptEntry,
+  attemptEntries,
+  fitImportRow,
   type ImportRow,
   mergeImportAttempts,
-  mergeImportResults,
   type Plan,
   parseGradeImport,
   type ResultEntry,
   setModuleAttempts,
 } from '@study-plan/shared'
-import { type ChangeEvent, useId, useMemo, useState } from 'react'
+import { type ChangeEvent, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/cn.ts'
 import { formatGrade } from '../../lib/format.ts'
@@ -17,8 +17,19 @@ import { useGuestStore } from '../../store/guest-store.ts'
 import { useAnnounce } from '../announcer.tsx'
 import { Button } from '../ui/button.tsx'
 import { Dialog } from '../ui/dialog.tsx'
+import { sharedNames } from './shared-names.ts'
 
-const sameResult = (a: ResultEntry, b: ResultEntry) => JSON.stringify(a) === JSON.stringify(b)
+const resultKey = (entry: AttemptEntry) => (entry.kind === 'graded' ? entry.grade : entry.kind)
+
+/** How many of the attempts in `before` have no counterpart with the same result in `after`. */
+function countLost(before: readonly AttemptEntry[], after: readonly AttemptEntry[]): number {
+  const kept = after.map(resultKey)
+  return before.filter((entry) => {
+    const index = kept.indexOf(resultKey(entry))
+    if (index >= 0) kept.splice(index, 1)
+    return index < 0
+  }).length
+}
 
 export function ImportGradesDialog({
   plan,
@@ -33,13 +44,35 @@ export function ImportGradesDialog({
   const store = useGuestStore()
   const announce = useAnnounce()
   const textId = useId()
+  const lossId = useId()
   const [text, setText] = useState('')
   const [choices, setChoices] = useState<Record<number, string>>({})
+  const [fileFailed, setFileFailed] = useState(false)
+  /** Counts up with every change of the text, so a slow file can't replace newer input. */
+  const textVersion = useRef(0)
 
   const modules = useMemo(() => new Map(plan.modules.map((module) => [module.code, module])), [plan.modules])
-  const sortedModules = useMemo(
-    () => [...plan.modules].sort((a, b) => a.name.localeCompare(b.name, 'de')),
-    [plan.modules],
+  const optionLabel = useMemo(() => {
+    const shared = sharedNames(plan.modules)
+    return (code: string) => {
+      const name = modules.get(code)?.name ?? code
+      return shared.has(name) ? `${name} (${code})` : name
+    }
+  }, [plan.modules, modules])
+  // One element for all rows: React skips the whole catalogue in every row when only a choice changes.
+  const allModules = useMemo(
+    () => (
+      <optgroup label={t('importGrades.allModules')}>
+        {[...plan.modules]
+          .sort((a, b) => a.name.localeCompare(b.name, 'de'))
+          .map((module) => (
+            <option key={module.code} value={module.code}>
+              {optionLabel(module.code)}
+            </option>
+          ))}
+      </optgroup>
+    ),
+    [plan.modules, optionLabel, t],
   )
   const rows = useMemo(() => (text.trim() ? parseGradeImport(text, plan) : []), [text, plan])
   const relevant = rows.filter((row) => row.status !== 'no_result')
@@ -62,7 +95,7 @@ export function ImportGradesDialog({
   const moduleCodeFor = (row: ImportRow) => choices[row.line] ?? row.moduleCode ?? ''
   const fittedResult = (row: ImportRow) => {
     const module = modules.get(moduleCodeFor(row))
-    return module && row.result ? fitImportResult(row.result, module, plan) : null
+    return module ? fitImportRow(row, module, plan) : null
   }
 
   const assignments = relevant.flatMap((row) => {
@@ -70,18 +103,24 @@ export function ImportGradesDialog({
     const moduleCode = moduleCodeFor(row)
     return result && moduleCode ? [{ moduleCode, result }] : []
   })
-  const merged = mergeImportResults(assignments, plan)
-  const overwrites = [...merged].filter(([code, entry]) => {
+  const merged = mergeImportAttempts(assignments, plan)
+  // Imported attempts have no date, so every date entered for a module goes as well.
+  const losses = [...merged].flatMap(([code, next]) => {
     const module = modules.get(code)
-    if (!module) return false
-    const existing = currentResult(module)
-    return existing.kind !== 'open' && !sameResult(existing, entry)
-  }).length
+    if (!module) return []
+    const before = attemptEntries(module)
+    const attempts = countLost(before, next)
+    const dates = before.filter((entry) => entry.date !== undefined).length
+    return attempts + dates > 0 ? [{ code, attempts, dates }] : []
+  })
 
-  const reset = () => {
-    setText('')
+  const changeText = (next: string) => {
+    textVersion.current++
+    setFileFailed(false)
     setChoices({})
+    setText(next)
   }
+  const reset = () => changeText('')
 
   const apply = () => {
     store.updatePlan((current) =>
@@ -98,14 +137,20 @@ export function ImportGradesDialog({
   const loadFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (file) {
-      setChoices({})
-      setText(await file.text())
+    if (!file) return
+    const version = ++textVersion.current
+    setFileFailed(false)
+    try {
+      const content = await file.text()
+      if (version === textVersion.current) changeText(content)
+    } catch {
+      if (version === textVersion.current) setFileFailed(true)
     }
   }
 
   return (
     <Dialog
+      disablePointerDismissal
       size="lg"
       open={open}
       onOpenChange={(next) => {
@@ -124,14 +169,11 @@ export function ImportGradesDialog({
             id={textId}
             rows={5}
             value={text}
-            onChange={(event) => {
-              setChoices({})
-              setText(event.target.value)
-            }}
+            onChange={(event) => changeText(event.target.value)}
             placeholder={t('importGrades.placeholder')}
-            className="mt-1 w-full rounded-lg bg-white px-3 py-2 font-mono text-xs ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700"
+            className="mt-1 w-full rounded-lg bg-white px-3 py-2 font-mono text-base sm:text-xs ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700"
           />
-          <label className="mt-1 inline-flex cursor-pointer items-center gap-2 text-xs text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300">
+          <label className="mt-1 inline-flex cursor-pointer items-center gap-2 rounded text-xs text-indigo-700 underline-offset-4 hover:underline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-indigo-500 dark:text-indigo-300">
             {t('importGrades.chooseFile')}
             <input
               type="file"
@@ -140,6 +182,11 @@ export function ImportGradesDialog({
               onChange={loadFile}
             />
           </label>
+          {fileFailed ? (
+            <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
+              {t('share.genericError')}
+            </p>
+          ) : null}
         </div>
 
         {relevant.length > 0 ? (
@@ -174,25 +221,19 @@ export function ImportGradesDialog({
                           onChange={(event) =>
                             setChoices((previous) => ({ ...previous, [row.line]: event.target.value }))
                           }
-                          className="h-8 w-full max-w-[16rem] rounded-md bg-white px-2 text-sm ring-1 ring-zinc-300 ring-inset dark:bg-zinc-950 dark:ring-zinc-700"
+                          className="h-8 w-full max-w-[16rem] rounded-md bg-white px-2 text-base sm:text-sm ring-1 ring-zinc-300 ring-inset dark:bg-zinc-950 dark:ring-zinc-700"
                         >
                           <option value="">{t('importGrades.ignore')}</option>
                           {row.candidates.length > 0 ? (
                             <optgroup label={t('importGrades.matchingModules')}>
                               {row.candidates.map((code) => (
                                 <option key={code} value={code}>
-                                  {modules.get(code)?.name ?? code}
+                                  {optionLabel(code)}
                                 </option>
                               ))}
                             </optgroup>
                           ) : null}
-                          <optgroup label={t('importGrades.allModules')}>
-                            {sortedModules.map((module) => (
-                              <option key={module.code} value={module.code}>
-                                {module.name}
-                              </option>
-                            ))}
-                          </optgroup>
+                          {allModules}
                         </select>
                       </td>
                       <td className="py-1.5 pr-2 tabular-nums">{describeResult(fitted ?? row.result)}</td>
@@ -218,9 +259,27 @@ export function ImportGradesDialog({
           <p className="text-xs text-zinc-600 dark:text-zinc-400">
             {skipped > 0 ? `${t('importGrades.skipped', { count: skipped })} ` : ''}
             {t('importGrades.attemptsHint')}
-            {overwrites > 0 ? ` ${t('importGrades.overwrites', { count: overwrites })}` : ''}
           </p>
         ) : null}
+        {/* Always present, so screen readers hear the warning when a choice brings it up or changes its modules. */}
+        <div id={lossId} role="status" className="text-sm text-amber-800 dark:text-amber-300">
+          {losses.length > 0 ? <p>{t('importGrades.overwrites', { count: losses.length })}</p> : null}
+          {losses.length > 0 ? (
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              {losses.map(({ code, attempts, dates }) => (
+                <li key={code} className="break-words hyphens-auto">
+                  {optionLabel(code)}:{' '}
+                  {[
+                    attempts > 0 ? t('importGrades.lostAttempts', { count: attempts }) : null,
+                    dates > 0 ? t('importGrades.lostDates', { count: dates }) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
 
         <div className="flex justify-end gap-2">
           <Button
@@ -231,7 +290,12 @@ export function ImportGradesDialog({
           >
             {t('common:actions.cancel')}
           </Button>
-          <Button variant="primary" disabled={merged.size === 0} onClick={apply}>
+          <Button
+            variant="primary"
+            disabled={merged.size === 0}
+            aria-describedby={losses.length > 0 ? lossId : undefined}
+            onClick={apply}
+          >
             {t('importGrades.apply', { count: merged.size })}
           </Button>
         </div>

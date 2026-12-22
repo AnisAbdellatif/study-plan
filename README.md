@@ -16,7 +16,7 @@ Milestone 6 of the assessment, with programme data extracted by each student's o
 
 ## Requirements
 
-- Bun 1.4.2
+- Bun 1.4.5
 - PostgreSQL 16 or newer in production. Development and tests use embedded PGlite.
 - Node 24 is optional and only used by CI to keep the runtime fallback working.
 
@@ -43,10 +43,11 @@ API (`apps/api`, environment variables):
 - `PUBLIC_URL`: the address students open, e.g. `https://plan.example.org`. E-mail links and secure cookies derive from it.
 - `BETTER_AUTH_SECRET`: at least 32 random characters, e.g. from `openssl rand -base64 32`. Changing it signs everyone out.
 - `SMTP_URL` and `MAIL_FROM`: mail delivery for verification and password reset e-mails.
+- `CONTACT_EMAIL`: the mailbox that receives messages from the contact form, default `contact@study-plan.de`. Set your own when you run another instance; otherwise its messages go there.
 - `WEB_DIST`: path to `apps/web/dist` to serve the web app from the API process.
 - `IP_ADDRESS_HEADER`: behind a reverse proxy that sets it, e.g. `x-forwarded-for`, so rate limiting sees client IPs.
 - `PORT`: defaults to 3000.
-- `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD` (at least 10 characters), optional `SUPERADMIN_NAME`: the superadmin account, required in production. On the first start the API creates it as a verified account; if an account with that address already exists, it is promoted instead and keeps its password. Once a superadmin exists these values are ignored, so change the password through "Forgot password" afterwards. In development they default to `admin@example.com` / `development-admin-password`.
+- `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD` (at least 10 characters), optional `SUPERADMIN_NAME`: the superadmin account, required in production until a superadmin exists. On the first start the API creates it as a verified account; if an account with that address already exists, it is promoted instead and keeps its password, but only if its address is confirmed. Once a superadmin exists these values are ignored and can be removed, so change the password through "Forgot password" afterwards. In development they default to `admin@example.com` / `development-admin-password`.
 - Admin dashboard at `/admin`, for accounts with the admin or superadmin role; everyone else gets a 404. It shows account and usage numbers but never grades or plan contents, and logs every action. Admins manage student accounts. The superadmin additionally creates admins, grants and removes admin rights, and deletes admin accounts. Exactly one superadmin exists (enforced by the database); nobody can delete, demote, sign out or otherwise act on it, including the superadmin itself.
 - `OPENROUTER_API_KEY`, optional `OPENROUTER_MODEL` (default `anthropic/claude-haiku-4.5`): the study assistant. Without a key it is off; admins also switch it off and set a daily message limit per account in the dashboard. The API sends the model only the programme data of a plan and the student's questions, never grades, results, exam dates, the target grade or account data, and routes only to providers that neither store nor train on prompts. Conversations are not stored.
 - `CALENDAR_SOURCE_HOSTS`: comma-separated Stud.IP hosts whose calendar links students may add, default `studip.uni-hannover.de`. The server fetches no other host.
@@ -61,7 +62,7 @@ Before publishing:
 
 1. Set the operator details above and check both legal pages. They are a starting point, not legal advice.
 2. Conclude data processing agreements (Art. 28 DSGVO) with the hosting provider and the mail provider.
-3. The Datenschutzerklärung states that no access logs with IP addresses are kept: the host's Caddy writes no access log and the API logs no IP addresses. If you add access logging (in Caddy, a reverse proxy in front of it, or the API), update the policy.
+3. The Datenschutzerklärung states that no access logs with IP addresses are kept: the host's Caddy writes no access log and the API logs no IP addresses. This does not hold for kamal-proxy: it logs every request with the visitor's IP address, path and query string to its container log and has no option to turn that off, so settle this before publishing. If you add access logging (in Caddy, a reverse proxy in front of it, or the API), update the policy.
 
 ## Deployment
 
@@ -92,7 +93,7 @@ The dev destination has its own database, secrets and superadmin, and never touc
 One-time setup:
 
 1. On the VPS: Docker and Caddy, and a deploy user in the `docker` group with your SSH key (`.kamal/kit/bin/kit host` can set up a fresh server). Create `/opt/study-plan` and `/opt/study-plan-dev`, owned by the deploy user, each with a filled-in `app.env` and `postgres.env` (`deploy/app.env.example`, `deploy/postgres.env.example`; `chmod 600`, no quotes around values). Point both domains at the VPS, copy `deploy/study-plan.site` to `/etc/caddy/`, add `import study-plan.site` to `/etc/caddy/Caddyfile` and reload Caddy. Open only ports 22, 80 and 443.
-2. In the GitHub repository, under Settings → Secrets and variables → Actions → Variables: the `VITE_OPERATOR_*` variables above, which are compiled into the web app. Nothing else: CI needs no deploy credentials.
+2. In the GitHub repository, under Settings → Secrets and variables → Actions → Variables: all the `VITE_*` variables above (operator, `VITE_HOSTING_PROVIDER` and `VITE_MAIL_PROVIDER`), which are compiled into the web app. Nothing else: CI needs no deploy credentials.
 3. On the machine that deploys: copy `.kamal/kit.local.env.example` to `.kamal/kit.local.env` and fill in the server (`SP_HOST`) and a GitHub token with only `read:packages` (`KAMAL_REGISTRY_PASSWORD`; the servers log in to ghcr.io with it). Then `.kamal/kit/bin/kit doctor -d production`.
 4. For each destination, once: `.kamal/kit/bin/kit kamal accessory boot postgres -d <destination>`, then `kit deploy -d <destination>` as above. The first deploy also starts kamal-proxy.
 5. After the first production deploy, sign in with `SUPERADMIN_EMAIL` and change the password.

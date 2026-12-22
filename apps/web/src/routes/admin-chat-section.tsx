@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useState } from 'react'
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '../components/ui/button.tsx'
 import { LoadingText } from '../components/ui/spinner.tsx'
@@ -11,10 +11,11 @@ import {
   CHAT_LIMIT_MIN,
   type ChatModelInfo,
 } from '../lib/api.ts'
+import { LoadError } from './admin-load-error.tsx'
 
 const cardClass = 'rounded-xl bg-white p-4 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800'
 const inputClass =
-  'mt-1 h-10 rounded-lg bg-white px-3 ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:opacity-50 dark:bg-zinc-950 dark:ring-zinc-700'
+  'mt-1 h-10 rounded-lg bg-white px-3 text-base ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:opacity-50 sm:text-sm dark:bg-zinc-950 dark:ring-zinc-700'
 const linkClass = 'font-medium text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300'
 
 /** API errors about a model id that get their own explanation. */
@@ -50,7 +51,10 @@ export function ChatSettingsSection({ onChanged }: { onChanged: () => void }) {
   const [paidModel, setPaidModel] = useState<ChatModelInfo | null>(null)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<Message | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const form = useRef<HTMLFormElement>(null)
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new attempt loads the settings again.
   useEffect(() => {
     let active = true
     adminApi
@@ -68,7 +72,7 @@ export function ChatSettingsSection({ onChanged }: { onChanged: () => void }) {
     return () => {
       active = false
     }
-  }, [])
+  }, [attempt])
 
   const price = (value: number) =>
     new Intl.NumberFormat(currentIntlLocale(), {
@@ -129,9 +133,14 @@ export function ChatSettingsSection({ onChanged }: { onChanged: () => void }) {
         {settings === 'loading' ? (
           <LoadingText>{t('common:loading')}</LoadingText>
         ) : settings === 'error' ? (
-          <p role="alert" className="text-red-700 dark:text-red-400">
+          <LoadError
+            onRetry={() => {
+              setSettings('loading')
+              setAttempt((current) => current + 1)
+            }}
+          >
             {t('chat.loadError')}
-          </p>
+          </LoadError>
         ) : (
           <>
             {settings.configured ? (
@@ -141,7 +150,7 @@ export function ChatSettingsSection({ onChanged }: { onChanged: () => void }) {
                 {t('chat.notConfigured')}
               </p>
             )}
-            <form onSubmit={submit} className="flex flex-wrap items-end gap-4">
+            <form ref={form} onSubmit={submit} className="flex flex-wrap items-end gap-4">
               <div className="basis-full">
                 <label htmlFor={modelId} className="block font-medium">
                   {t('chat.modelLabel')}
@@ -152,6 +161,8 @@ export function ChatSettingsSection({ onChanged }: { onChanged: () => void }) {
                   value={model}
                   maxLength={200}
                   disabled={!settings.configured}
+                  // The answer is about the id that was sent, so it can't change until then.
+                  readOnly={saving}
                   placeholder={settings.defaultModel ?? ''}
                   spellCheck={false}
                   autoCapitalize="none"
@@ -161,7 +172,7 @@ export function ChatSettingsSection({ onChanged }: { onChanged: () => void }) {
                     setModel(event.target.value)
                     setPaidModel(null)
                   }}
-                  className={`${inputClass} w-full max-w-md font-mono text-sm`}
+                  className={`${inputClass} w-full max-w-md font-mono`}
                 />
                 <p id={modelHintId} className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
                   {t('chat.modelHint', { model: settings.defaultModel ?? '–' })}{' '}
@@ -226,7 +237,13 @@ export function ChatSettingsSection({ onChanged }: { onChanged: () => void }) {
                 </p>
                 <p>{t('chat.paidNote')}</p>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="primary" loading={saving} onClick={() => void save(true)}>
+                  <Button
+                    variant="primary"
+                    loading={saving}
+                    onClick={() => {
+                      if (form.current?.reportValidity()) void save(true)
+                    }}
+                  >
                     {t('chat.usePaid')}
                   </Button>
                   <Button variant="ghost" disabled={saving} onClick={() => setPaidModel(null)}>

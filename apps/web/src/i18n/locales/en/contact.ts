@@ -18,5 +18,7 @@ export const contact = {
   sentTitle: 'Thanks for your message!',
   sentBody: 'We’ll get back to you at {{email}} as soon as we can.',
   failed: "Your message couldn't be sent right now. Please try again later.",
+  invalid:
+    'Please check your details: we need a valid email address, a subject and a message of at least {{min}} characters. Spaces at the start and end do not count.',
   rateLimited: "You've just sent several messages. Please wait a few minutes.",
 } satisfies Messages<typeof de>

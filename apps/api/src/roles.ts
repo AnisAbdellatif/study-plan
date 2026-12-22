@@ -3,10 +3,10 @@
  * `superadmin` is exactly one account, created from the environment on first start: it also manages admins,
  * and nobody can delete it, demote it or act on it through the dashboard.
  */
-import { and, eq, ne } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import type { Auth } from './auth.ts'
 import type { Database } from './db/connection.ts'
-import { user } from './db/schema.ts'
+import { account, user } from './db/schema.ts'
 
 export type Role = (typeof user.role.enumValues)[number]
 export type AdminRole = Exclude<Role, 'user'>
@@ -19,6 +19,8 @@ export interface PasswordAccountInput {
   name: string
   password: string
   role: Role
+  /** Left out, the account gets the column's default. */
+  locale?: string
 }
 
 /**
@@ -26,24 +28,28 @@ export interface PasswordAccountInput {
  * writes at sign-up, without sending a verification e-mail. Returns the new account id.
  */
 export async function createPasswordAccount(db: Database, auth: Auth, input: PasswordAccountInput) {
-  const context = await auth.$context
-  const created = await context.internalAdapter.createUser(
-    { email: input.email.toLowerCase(), name: input.name, emailVerified: true },
-    { method: 'admin' },
-  )
-  try {
-    await context.internalAdapter.linkAccount({
-      userId: created.id,
-      providerId: 'credential',
-      accountId: created.id,
-      password: await context.password.hash(input.password),
+  const { password } = await auth.$context
+  const hash = await password.hash(input.password)
+  const id = crypto.randomUUID()
+  // One transaction: an account without its password must never exist, least of all a privileged one.
+  await db.transaction(async (tx) => {
+    await tx.insert(user).values({
+      id,
+      email: input.email.toLowerCase(),
+      name: input.name,
+      emailVerified: true,
+      role: input.role,
+      locale: input.locale,
     })
-    await db.update(user).set({ role: input.role }).where(eq(user.id, created.id))
-  } catch (error) {
-    await db.delete(user).where(eq(user.id, created.id))
-    throw error
-  }
-  return created.id
+    await tx.insert(account).values({
+      id: crypto.randomUUID(),
+      userId: id,
+      providerId: 'credential',
+      accountId: id,
+      password: hash,
+    })
+  })
+  return id
 }
 
 /**
@@ -66,22 +72,23 @@ export async function verifySuperadminEmail(db: Database, email?: string): Promi
   return changed.length > 0
 }
 
-export type SuperadminOutcome = 'created' | 'promoted' | 'exists'
+export type SuperadminOutcome = 'created' | 'promoted' | 'exists' | 'unverified' | 'missing'
 
 /**
  * Makes sure the superadmin exists. Runs on every start but only acts once: when a superadmin already exists it
- * is left alone, so a changed password or e-mail address survives restarts. When an account with the configured
- * address exists but is not the superadmin yet, it is promoted and keeps its password.
+ * is left alone, so a changed password or e-mail address survives restarts and the seed is no longer needed. When
+ * a verified account with the configured address exists but is not the superadmin yet, it is promoted and keeps its
+ * password. An unverified one is not: anybody could have signed up with that address.
  */
 export async function ensureSuperadmin(
   db: Database,
   auth: Auth,
-  seed: { email: string; password: string; name: string },
+  seed: { email: string; password: string; name: string } | undefined,
 ): Promise<SuperadminOutcome> {
-  const email = seed.email.toLowerCase()
+  const email = seed?.email.toLowerCase()
   const [existing] = await db.select({ email: user.email }).from(user).where(eq(user.role, 'superadmin'))
   if (existing) {
-    if (existing.email !== email) {
+    if (email && existing.email !== email) {
       console.warn(
         `[api] the superadmin is ${existing.email}; SUPERADMIN_EMAIL (${email}) is only used for the first start`,
       )
@@ -89,13 +96,24 @@ export async function ensureSuperadmin(
     await verifySuperadminEmail(db)
     return 'exists'
   }
+  if (!seed || !email) return 'missing'
 
-  const [account] = await db.select({ id: user.id }).from(user).where(eq(user.email, email))
-  if (account) {
+  const [registered] = await db
+    .select({ id: user.id, emailVerified: user.emailVerified })
+    .from(user)
+    .where(eq(user.email, email))
+  if (registered && !registered.emailVerified) {
+    console.error(
+      '[api] no superadmin: the account with the address SUPERADMIN_EMAIL never confirmed it, so a stranger may ' +
+        'have created it. Delete that account, or confirm its address and then reset its password, and restart.',
+    )
+    return 'unverified'
+  }
+  if (registered) {
     await db
       .update(user)
-      .set({ role: 'superadmin', emailVerified: true, updatedAt: new Date() })
-      .where(and(eq(user.id, account.id), ne(user.role, 'superadmin')))
+      .set({ role: 'superadmin', updatedAt: new Date() })
+      .where(and(eq(user.id, registered.id), eq(user.emailVerified, true)))
     return 'promoted'
   }
 

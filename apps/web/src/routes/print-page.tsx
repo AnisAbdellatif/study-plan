@@ -13,6 +13,12 @@ import { Link, Navigate, useNavigate, useSearch } from '@tanstack/react-router'
 import { ArrowLeft, Printer, RectangleHorizontal, RectangleVertical } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import {
+  areaMark,
+  areaOf,
+  moduleGroupInfos,
+  subjectSemesters,
+} from '../components/board/plan-overview-labels.ts'
 import { Button } from '../components/ui/button.tsx'
 import { currentIntlLocale, currentLocale } from '../i18n/index.ts'
 import { areaTone, moduleTone } from '../lib/area-colors.ts'
@@ -56,9 +62,11 @@ function usePrintModel(plan: Plan) {
     const placeholders = new Map(
       (plan.placeholders ?? []).map((placeholder) => [placeholder.id, placeholder]),
     )
+    const numbers = subjectSemesters(plan)
     const semesters = plan.semesters.map((semester, index) => ({
       semester,
       index,
+      number: numbers[index] ?? null,
       info: summary.semesters[index],
       rows: semester.moduleCodes.flatMap((code): Row[] => {
         if (isPlaceholderId(code)) {
@@ -84,7 +92,7 @@ function usePrintModel(plan: Plan) {
       const module = byCode.get(code)
       return module && !optionCodes.has(code) ? [module] : []
     })
-    return { summary, semesters, unplanned }
+    return { summary, semesters, unplanned, groups: moduleGroupInfos(plan) }
   }, [plan])
 }
 
@@ -96,8 +104,6 @@ interface SheetProps {
   showGrades: boolean
   today: string
 }
-
-const areaOf = (plan: Plan, code: string) => plan.areas.find((area) => area.moduleCodes.includes(code))
 
 /** "30 LP", or "24 LP (+≈6)" with open electives. */
 function SemesterCredits({ info, label }: { info: PrintModel['semesters'][number]['info']; label: string }) {
@@ -153,14 +159,15 @@ function Stat({
 function ResultText({
   module,
   showGrades,
-  passThreshold,
+  rules,
 }: {
   module: PlanModule
   showGrades: boolean
-  passThreshold: number
+  rules: Plan['rules']
 }) {
   const { t } = useTranslation('print')
-  const result = currentResult(module)
+  const { passThreshold } = rules
+  const result = currentResult(module, rules)
   const passed = result.kind === 'passed' || (result.kind === 'graded' && result.grade <= passThreshold)
   const failed = result.kind === 'failed' || (result.kind === 'graded' && result.grade > passThreshold)
   const registered = result.kind === 'open' && module.attempts.at(-1)?.result === 'registered'
@@ -189,14 +196,51 @@ function ResultText({
   )
 }
 
+/** What keeps a module's credits from adding up to the semester's total, and whether it is the student's own. */
+function ModuleNotes({
+  plan,
+  module,
+  groups,
+}: {
+  plan: Plan
+  module: PlanModule
+  groups: PrintModel['groups']
+}) {
+  const { t } = useTranslation(['print', 'board'])
+  const group = groups.get(module.code)
+  const notes = [
+    ...(module.custom ? [t('custom')] : []),
+    ...(module.selfStudy ? [t('board:card.selfStudyShort')] : []),
+    ...(group
+      ? [
+          t('board:card.group', {
+            size: group.size,
+            credits: formatCredits(group.credits),
+            label: plan.preset.creditLabel,
+          }),
+        ]
+      : []),
+  ]
+  return notes.length > 0 ? <span className="font-normal text-neutral-500"> ({notes.join(', ')})</span> : null
+}
+
+/** Leave semesters don't count as Fachsemester, so they carry their kind instead of a number. */
+function SemesterTitle({ number }: { number: number | null }) {
+  const { t } = useTranslation(['print', 'board'])
+  return number === null ? t('board:semesterMenu.kinds.leave') : t('semester', { number })
+}
+
 /**
- * The area is the coloured dot, matched by the areas list; a column for long area names would make every row wrap.
- * Screen readers get the name instead.
+ * The area is the coloured dot with its letter, matched by the areas list; a column for long area names would make
+ * every row wrap. Screen readers get the name instead.
  */
-function AreaDot({ className, name }: { className: string; name: string }) {
+function AreaDot({ className, mark, name }: { className: string; mark: string; name: string }) {
   return (
     <>
       <span aria-hidden className={cn('mt-[0.3rem] size-2 shrink-0 rounded-full', className)} />
+      <span aria-hidden className="w-2 shrink-0 text-center font-semibold text-neutral-600">
+        {mark}
+      </span>
       <span className="sr-only">{name}: </span>
     </>
   )
@@ -344,8 +388,16 @@ function SheetFooter({ className }: { className: string }) {
 
 // Portrait: a document that reads top to bottom, one table per semester.
 
-function ModuleRow({ plan, module, showGrades }: { plan: Plan; module: PlanModule; showGrades: boolean }) {
+interface ModuleProps {
+  plan: Plan
+  module: PlanModule
+  groups: PrintModel['groups']
+  showGrades: boolean
+}
+
+function ModuleRow({ plan, module, groups, showGrades }: ModuleProps) {
   const { t } = useTranslation('print')
+  const area = areaOf(plan, module.code)
   return (
     <tr className="break-inside-avoid">
       <td className={cn(tdClass, 'w-[4.75rem] pr-2 font-mono text-[7.5pt] text-neutral-600')}>
@@ -355,13 +407,14 @@ function ModuleRow({ plan, module, showGrades }: { plan: Plan; module: PlanModul
         <span className="flex items-start gap-2">
           <AreaDot
             className={moduleTone(plan, module.code).dot}
-            name={areaOf(plan, module.code)?.name ?? t('noArea')}
+            mark={areaMark(plan, area?.id)}
+            name={area?.name ?? t('noArea')}
           />
           <span>
             <span className="font-medium">{module.name}</span>
-            {module.custom ? (
-              <span className="ml-1 text-[7.5pt] text-neutral-500">({t('custom')})</span>
-            ) : null}
+            <span className="text-[7.5pt]">
+              <ModuleNotes plan={plan} module={module} groups={groups} />
+            </span>
           </span>
         </span>
       </td>
@@ -369,7 +422,7 @@ function ModuleRow({ plan, module, showGrades }: { plan: Plan; module: PlanModul
         {formatCredits(module.credits)}
       </td>
       <td className={cn(tdClass, 'w-[5.5rem] text-right')}>
-        <ResultText module={module} showGrades={showGrades} passThreshold={plan.rules.passThreshold} />
+        <ResultText module={module} showGrades={showGrades} rules={plan.rules} />
       </td>
     </tr>
   )
@@ -383,7 +436,11 @@ function PlaceholderRow({ plan, areaId, credits }: { plan: Plan; areaId: string;
       <td className={cn(tdClass, 'pr-2 text-[7.5pt] text-neutral-400')}>–</td>
       <td className={cn(tdClass, 'pr-3 text-neutral-700')}>
         <span className="flex items-start gap-2">
-          <AreaDot className={areaTone(plan, areaId).dot} name={area?.name ?? areaId} />
+          <AreaDot
+            className={areaTone(plan, areaId).dot}
+            mark={areaMark(plan, areaId)}
+            name={area?.name ?? areaId}
+          />
           <span>
             <span className="italic">{t('placeholder')}</span>
             <span className="ml-1 text-[7.5pt] text-neutral-500">({area?.name ?? areaId})</span>
@@ -459,6 +516,9 @@ function PortraitSheet({ plan, model, showGrades, today }: SheetProps) {
                         aria-hidden
                         className={cn('mt-1 size-2 shrink-0 rounded-full', areaTone(plan, area.id).dot)}
                       />
+                      <span aria-hidden className="font-semibold">
+                        {areaMark(plan, area.id)}
+                      </span>
                       {area.name}
                     </span>
                   </td>
@@ -482,7 +542,7 @@ function PortraitSheet({ plan, model, showGrades, today }: SheetProps) {
       <section className="mt-6">
         <h2 className={sectionHeadingClass}>{t('semesterPlan')}</h2>
         <div className="mt-2 space-y-4">
-          {semesters.map(({ semester, index, info, rows }) => (
+          {semesters.map(({ semester, index, number, info, rows }) => (
             <section
               key={semester.id}
               aria-labelledby={`print-${semester.id}`}
@@ -490,12 +550,12 @@ function PortraitSheet({ plan, model, showGrades, today }: SheetProps) {
             >
               <div className="flex items-baseline justify-between gap-3 border-b border-neutral-800 pb-1">
                 <h3 id={`print-${semester.id}`} className="text-[10.5pt] font-semibold">
-                  {t('semester', { number: index + 1 })}
+                  <SemesterTitle number={number} />
                   <span className="font-normal text-neutral-600">
                     {' · '}
                     {formatTerm(addTerms(plan.startTerm, index), locale)}
                   </span>
-                  {semester.kind && semester.kind !== 'regular' ? (
+                  {number !== null && semester.kind && semester.kind !== 'regular' ? (
                     <span className="ml-2 rounded bg-neutral-100 px-1.5 py-px align-middle text-[7.5pt] font-medium text-neutral-700">
                       {t(`board:columns.kinds.${semester.kind}`)}
                     </span>
@@ -515,6 +575,7 @@ function PortraitSheet({ plan, model, showGrades, today }: SheetProps) {
                         key={row.module.code}
                         plan={plan}
                         module={row.module}
+                        groups={model.groups}
                         showGrades={showGrades}
                       />
                     ) : (
@@ -535,7 +596,13 @@ function PortraitSheet({ plan, model, showGrades, today }: SheetProps) {
           </div>
           <ModuleTable label={label}>
             {unplanned.map((module) => (
-              <ModuleRow key={module.code} plan={plan} module={module} showGrades={showGrades} />
+              <ModuleRow
+                key={module.code}
+                plan={plan}
+                module={module}
+                groups={model.groups}
+                showGrades={showGrades}
+              />
             ))}
           </ModuleTable>
         </section>
@@ -548,8 +615,9 @@ function PortraitSheet({ plan, model, showGrades, today }: SheetProps) {
 
 // Landscape: an overview that fits a whole plan on one sheet, with the semesters side by side.
 
-function ModuleCard({ plan, module, showGrades }: { plan: Plan; module: PlanModule; showGrades: boolean }) {
+function ModuleCard({ plan, module, groups, showGrades }: ModuleProps) {
   const { t } = useTranslation('print')
+  const area = areaOf(plan, module.code)
   return (
     <li
       className={cn(
@@ -557,16 +625,21 @@ function ModuleCard({ plan, module, showGrades }: { plan: Plan; module: PlanModu
         moduleTone(plan, module.code).stripe,
       )}
     >
-      <span className="sr-only">{areaOf(plan, module.code)?.name ?? t('noArea')}: </span>
-      <p className="text-[7pt] leading-tight font-medium">
+      <span className="sr-only">{area?.name ?? t('noArea')}: </span>
+      <p className="text-[7pt] leading-tight font-medium break-words hyphens-auto">
+        {area ? (
+          <span aria-hidden className="mr-1 font-semibold text-neutral-600">
+            {areaMark(plan, area.id)}
+          </span>
+        ) : null}
         {module.name}
-        {module.custom ? <span className="font-normal text-neutral-500"> ({t('custom')})</span> : null}
+        <ModuleNotes plan={plan} module={module} groups={groups} />
       </p>
       <p className="flex items-baseline justify-between gap-1.5 text-[6.5pt] leading-tight text-neutral-600">
         <span>
           {module.code} · {formatCredits(module.credits)} {plan.preset.creditLabel}
         </span>
-        <ResultText module={module} showGrades={showGrades} passThreshold={plan.rules.passThreshold} />
+        <ResultText module={module} showGrades={showGrades} rules={plan.rules} />
       </p>
     </li>
   )
@@ -578,7 +651,7 @@ function PlaceholderCard({ plan, areaId, credits }: { plan: Plan; areaId: string
   return (
     <li
       className={cn(
-        'break-inside-avoid rounded-sm border border-l-[3px] border-dashed border-neutral-300 bg-neutral-50 px-1.5 py-0.5',
+        'break-inside-avoid rounded-sm border border-l-[3px] border-dashed break-words hyphens-auto border-neutral-300 bg-neutral-50 px-1.5 py-0.5',
         areaTone(plan, areaId).stripe,
       )}
     >
@@ -623,6 +696,9 @@ function LandscapeSheet({ plan, model, showGrades, today }: SheetProps) {
                       aria-hidden
                       className={cn('mt-[0.25rem] size-2 shrink-0 rounded-full', areaTone(plan, area.id).dot)}
                     />
+                    <span aria-hidden className="font-semibold">
+                      {areaMark(plan, area.id)}
+                    </span>
                     {area.name}
                   </span>
                   <span className="shrink-0 text-neutral-600 tabular-nums">
@@ -645,7 +721,7 @@ function LandscapeSheet({ plan, model, showGrades, today }: SheetProps) {
           style={{ '--print-columns': columns } as CSSProperties}
           className="grid gap-1.5 sm:grid-cols-[repeat(var(--print-columns),minmax(0,1fr))]"
         >
-          {semesters.map(({ semester, index, info, rows }) => (
+          {semesters.map(({ semester, index, number, info, rows }) => (
             <section
               key={semester.id}
               aria-labelledby={`print-${semester.id}`}
@@ -653,12 +729,12 @@ function LandscapeSheet({ plan, model, showGrades, today }: SheetProps) {
             >
               <div className="rounded-t-md border-b border-neutral-300 bg-neutral-100 px-2 py-0.5">
                 <h3 id={`print-${semester.id}`} className="text-[8.5pt] leading-tight font-semibold">
-                  {t('semester', { number: index + 1 })}
+                  <SemesterTitle number={number} />
                 </h3>
                 <p className="flex flex-wrap items-baseline justify-between gap-x-1.5 text-[6.5pt] text-neutral-600">
                   <span>
                     {formatTerm(addTerms(plan.startTerm, index), locale)}
-                    {semester.kind && semester.kind !== 'regular' ? (
+                    {number !== null && semester.kind && semester.kind !== 'regular' ? (
                       <span className="ml-1 rounded bg-white px-1 font-medium text-neutral-700">
                         {t(`board:columns.kinds.${semester.kind}`)}
                       </span>
@@ -679,6 +755,7 @@ function LandscapeSheet({ plan, model, showGrades, today }: SheetProps) {
                         key={row.module.code}
                         plan={plan}
                         module={row.module}
+                        groups={model.groups}
                         showGrades={showGrades}
                       />
                     ) : (
@@ -705,6 +782,7 @@ function LandscapeSheet({ plan, model, showGrades, today }: SheetProps) {
               <li key={module.code} className="flex items-start gap-1.5">
                 <AreaDot
                   className={moduleTone(plan, module.code).dot}
+                  mark={areaMark(plan, areaOf(plan, module.code)?.id)}
                   name={areaOf(plan, module.code)?.name ?? t('noArea')}
                 />
                 <span>
@@ -712,6 +790,7 @@ function LandscapeSheet({ plan, model, showGrades, today }: SheetProps) {
                   <span className="text-neutral-500">
                     ({module.code}, {formatCredits(module.credits)} {label})
                   </span>
+                  <ModuleNotes plan={plan} module={module} groups={model.groups} />
                 </span>
               </li>
             ))}

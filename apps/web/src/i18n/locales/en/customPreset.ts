@@ -31,7 +31,7 @@ export const customPreset = {
     english:
       'The prompt is in English on purpose, because language models follow English instructions most reliably. Names and texts still stay in the language of your documents.',
     privacy:
-      'The study planner doesn’t send anything to a language model. You choose the model yourself. Check its privacy terms before you upload documents.',
+      'Study Plan doesn’t send anything to a language model. You choose the model yourself. Check its privacy terms before you upload documents.',
   },
   answer: {
     heading: '3. Paste the answer',
@@ -50,9 +50,11 @@ export const customPreset = {
       'The answer doesn’t contain any JSON. Maybe the language model asked a question or couldn’t read the documents. Read its answer and ask it to provide the JSON.',
     invalid_json:
       'The JSON in the answer is broken, for example incomplete or missing quotes. Often the answer was cut off midway.',
-    invalid_preset: 'The JSON doesn’t match the expected structure. These places are affected:',
+    invalid_preset: 'The JSON doesn’t match the expected structure.',
+    technicalDetails: 'Technical details:',
     more_one: 'and {{count}} more',
     more_other: 'and {{count}} more',
+    report: 'Error report to select and copy',
     copyReport: 'Copy error report for the language model',
     reportHint: 'Send the error report in the same chat and paste the new answer above.',
   },
@@ -95,11 +97,21 @@ export const customPreset = {
     modules_without_area_one: '{{count}} module doesn’t belong to any area: {{codes}}',
     modules_without_area_other: '{{count}} modules don’t belong to any area: {{codes}}',
     modules_without_semester_one:
-      '{{count}} module has no recommended semester and ends up under “Not scheduled”: {{codes}}',
+      '{{count}} module has no recommended semester and ends up under “Not planned”: {{codes}}',
     modules_without_semester_other:
-      '{{count}} modules have no recommended semester and end up under “Not scheduled”: {{codes}}',
+      '{{count}} modules have no recommended semester and end up under “Not planned”: {{codes}}',
     modules_without_details_one: '{{count}} module has no details from the module handbook: {{codes}}',
     modules_without_details_other: '{{count}} modules have no details from the module handbook: {{codes}}',
+    not_in_average_one:
+      '{{count}} graded module is missing from the grade calculation and doesn’t count towards the average: {{codes}}',
+    not_in_average_other:
+      '{{count}} graded modules are missing from the grade calculation and don’t count towards the average: {{codes}}',
+  },
+  replace: {
+    title: 'Replace this preset?',
+    description:
+      'The preset {{name}} gets the data from the file “{{file}}”. This can’t be undone. Existing plans stay as they are.',
+    confirm: 'Replace',
   },
   create: {
     heading: '4. Create the plan',

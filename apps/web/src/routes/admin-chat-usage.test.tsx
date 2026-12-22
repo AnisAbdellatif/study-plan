@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n/index.ts'
 import type { AdminChatUsage, ChatUsageTotals } from '../lib/api.ts'
@@ -67,6 +68,43 @@ describe('assistant usage on the admin dashboard', () => {
 
     expect(screen.getByText('Insgesamt ausgegeben')).toBeInTheDocument()
     expect(screen.getByText('Kein Limit gesetzt')).toBeInTheDocument()
+  })
+
+  it('lists the values of every day in a table and counts one question in the singular', async () => {
+    const days = usage.days.map((day, index) => (index === 28 ? { ...day, questions: 1 } : day))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ ...usage, days }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    )
+    render(<ChatUsageSection />)
+
+    await userEvent.click(await screen.findByText('Werte pro Tag als Tabelle'))
+    const day = screen.getByRole('rowheader', { name: '30. Sept.' }).closest('tr') as HTMLElement
+    expect(within(day).getByRole('cell', { name: '12' })).toBeInTheDocument()
+    expect(within(day).getByRole('cell', { name: '51.200' })).toBeInTheDocument()
+    expect(screen.getByTitle('29. Sept.: 0 Tokens, 1 Frage')).toBeInTheDocument()
+  })
+
+  it('waits for the first answer before it can be refreshed', async () => {
+    let answer = (_response: Response) => {}
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    render(<ChatUsageSection />)
+    const refresh = screen.getByRole('button', { name: 'Aktualisieren' })
+    expect(refresh).toBeDisabled()
+
+    answer(
+      new Response(JSON.stringify(usage), { status: 200, headers: { 'content-type': 'application/json' } }),
+    )
+    await screen.findByText('Letzte 7 Tage')
+    expect(refresh).toBeEnabled()
+    expect(fetchMock).toHaveBeenCalledOnce()
   })
 
   it('says when nothing was asked and when the key cannot be read', async () => {

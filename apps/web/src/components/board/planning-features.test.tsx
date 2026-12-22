@@ -39,7 +39,7 @@ describe('planning features on the board', () => {
     await user.click(await screen.findByRole('button', { name: 'Aktionen für 2. Semester' }))
     await user.click(await screen.findByRole('menuitemradio', { name: 'Urlaubssemester' }))
     expect(store.getState().plan?.semesters[1]?.kind).toBe('leave')
-    expect(await screen.findByText(/ist ein Urlaubssemester, trotzdem ist dort/)).toBeInTheDocument()
+    expect(await screen.findByText(/ist ein Urlaubssemester, trotzdem sind dort/)).toBeInTheDocument()
   })
 
   it('changes the start of studies from the header menu and warns about terms that no longer fit', async () => {

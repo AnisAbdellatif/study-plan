@@ -31,6 +31,16 @@ export function planHasGrades(plan: Pick<Plan, 'modules' | 'targetGrade'>): bool
   )
 }
 
+/** zod drops the key `__proto__` from a record, and a module may have that code. */
+const gradeKey = (code: string): string => (code === '__proto__' ? '__proto__ ' : code)
+
+/** Grades are stored by attempt number, so attempts sharing one, e.g. in a hand-edited file, are numbered anew. */
+function numbered(attempts: Plan['modules'][number]['attempts']): Plan['modules'][number]['attempts'] {
+  if (new Set(attempts.map((attempt) => attempt.attemptNo)).size === attempts.length) return attempts
+  const order = [...attempts].sort((a, b) => a.attemptNo - b.attemptNo)
+  return attempts.map((attempt) => ({ ...attempt, attemptNo: order.indexOf(attempt) + 1 }))
+}
+
 /**
  * Splits a plan into the plan without grades and the grades themselves. Attempts keep their result (passed,
  * failed, …), so the plan stays valid and credits still count; only the grade values and the target grade move.
@@ -41,11 +51,11 @@ export function extractGrades(plan: Plan): { plan: Plan; secrets: GradeSecrets |
   const modules = plan.modules.map((module) => {
     if (!module.attempts.some((attempt) => attempt.grade !== undefined)) return module
     const byAttempt: Record<string, number> = {}
-    const attempts = module.attempts.map(({ grade, ...attempt }) => {
+    const attempts = numbered(module.attempts).map(({ grade, ...attempt }) => {
       if (grade !== undefined) byAttempt[String(attempt.attemptNo)] = grade
       return attempt
     })
-    grades[module.code] = byAttempt
+    grades[gradeKey(module.code)] = byAttempt
     return { ...module, attempts }
   })
   const { targetGrade, ...rest } = plan
@@ -58,7 +68,7 @@ export function extractGrades(plan: Plan): { plan: Plan; secrets: GradeSecrets |
 /** Puts extracted grades back. Grades of modules or attempts the plan no longer has are dropped. */
 export function mergeGrades(plan: Plan, secrets: GradeSecrets): Plan {
   const modules = plan.modules.map((module) => {
-    const byAttempt = secrets.grades[module.code]
+    const byAttempt = secrets.grades[gradeKey(module.code)]
     if (!byAttempt) return module
     return {
       ...module,

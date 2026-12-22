@@ -16,8 +16,21 @@ const WARNING_KEYS = {
 } as const satisfies Record<CustomPresetWarning['kind'], string>
 
 /** The key facts of a checked LLM answer, its warnings and notes. */
-export function PresetPreview({ preset, warnings }: { preset: Preset; warnings: CustomPresetWarning[] }) {
+export function PresetPreview({
+  preset,
+  warnings,
+  notInAverage = [],
+}: {
+  preset: Preset
+  warnings: CustomPresetWarning[]
+  /** Graded modules the grade calculation leaves out. */
+  notInAverage?: string[]
+}) {
   const { t } = useTranslation('customPreset')
+  const warningLines = [
+    ...warnings.map(({ kind, codes }) => ({ key: WARNING_KEYS[kind], codes })),
+    ...(notInAverage.length > 0 ? [{ key: 'warnings.not_in_average' as const, codes: notInAverage }] : []),
+  ]
   const graded = preset.modules.filter((module) => module.grading === 'graded').length
   const withDetails = preset.modules.filter((module) => module.details !== undefined).length
   const credits = (value: number) => formatCredits(value)
@@ -119,15 +132,15 @@ export function PresetPreview({ preset, warnings }: { preset: Preset; warnings: 
         ))}
       </dl>
 
-      {warnings.length > 0 ? (
+      {warningLines.length > 0 ? (
         <div className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-100 dark:ring-amber-900">
           <p className="font-medium">{t('preview.warningsTitle')}</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
-            {warnings.map((warning) => (
-              <li key={warning.kind}>
-                {t(WARNING_KEYS[warning.kind], {
-                  count: warning.codes.length,
-                  codes: `${warning.codes.slice(0, MAX_CODES).join(', ')}${warning.codes.length > MAX_CODES ? ', …' : ''}`,
+            {warningLines.map(({ key, codes }) => (
+              <li key={key}>
+                {t(key, {
+                  count: codes.length,
+                  codes: `${codes.slice(0, MAX_CODES).join(', ')}${codes.length > MAX_CODES ? ', …' : ''}`,
                 })}
               </li>
             ))}

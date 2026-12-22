@@ -1,4 +1,4 @@
-import { createPlanFromPreset, type ModuleDetails, type Plan } from '@study-plan/shared'
+import { createPlanFromPreset, type ModuleDetails, type Plan, type PlanModule } from '@study-plan/shared'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -95,7 +95,7 @@ describe('module details dialog', () => {
     expect(link).toHaveAttribute('href', 'https://example.org/modules/inf-101')
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-    expect(within(dialog).queryByText(/keine Angaben aus dem Modulkatalog/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/keine Angaben aus dem Modulhandbuch/)).not.toBeInTheDocument()
   })
 
   it('leads with the description and joins lines the PDF broke', async () => {
@@ -126,13 +126,29 @@ describe('module details dialog', () => {
     expect(within(dialog).queryByRole('link')).not.toBeInTheDocument()
   })
 
+  it('tells modules that need it from modules that accept it as one of several', async () => {
+    const plan = makePlan(undefined)
+    const prerequisites = new Map<string, PlanModule['prerequisites']>([
+      ['MAT-101', ['INF-101']],
+      ['MAT-102', [{ anyOf: ['INF-101', 'MAT-101'] }]],
+    ])
+    const { user } = renderBoard({
+      ...plan,
+      modules: plan.modules.map((module) => ({ ...module, prerequisites: prerequisites.get(module.code) })),
+    })
+    const dialog = await openDetails(user, 'Grundlagen der Programmierung')
+
+    expect(row(dialog, 'Voraussetzung für')).toHaveTextContent(/^Lineare Algebra I$/)
+    expect(row(dialog, 'Eine von mehreren Möglichkeiten für')).toHaveTextContent(/^Analysis I$/)
+  })
+
   it('shows a note for a module without details', async () => {
     const { user } = renderBoard(makePlan(undefined))
     const dialog = await openDetails(user, 'Grundlagen der Programmierung')
 
     expect(row(dialog, 'Leistungspunkte')).toHaveTextContent(preset.creditLabel)
     expect(
-      within(dialog).getByText('Für dieses Modul sind keine Angaben aus dem Modulkatalog gespeichert.'),
+      within(dialog).getByText('Für dieses Modul sind keine Angaben aus dem Modulhandbuch gespeichert.'),
     ).toBeInTheDocument()
   })
 
@@ -144,6 +160,6 @@ describe('module details dialog', () => {
     expect(within(dialog).getByRole('heading', { name: 'Key facts' })).toBeInTheDocument()
     expect(row(dialog, 'Lecturers')).toHaveTextContent('Prof. Dr. Ada Lovelace')
     expect(row(dialog, 'Workload')).toHaveTextContent('Total: 150 h')
-    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument()
+    expect(within(dialog).getAllByRole('button', { name: 'Close' })).toHaveLength(2)
   })
 })

@@ -4,6 +4,7 @@ import { Button } from '../components/ui/button.tsx'
 import { LoadingText } from '../components/ui/spinner.tsx'
 import { currentIntlLocale } from '../i18n/index.ts'
 import { adminApi, type MailStatus } from '../lib/api.ts'
+import { LoadError } from './admin-load-error.tsx'
 
 const cardClass = 'rounded-xl bg-white p-4 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800'
 
@@ -90,6 +91,8 @@ export function MailSection({ onChanged }: { onChanged: () => void }) {
   }
 
   const health = status ? healthOf(status) : null
+  // Without a mail server both actions would only report a success that never happened.
+  const canSend = busy === null && status !== null && status.transport !== 'console'
 
   return (
     <section aria-labelledby="admin-mail" className="space-y-3">
@@ -99,9 +102,14 @@ export function MailSection({ onChanged }: { onChanged: () => void }) {
       <div className={`${cardClass} space-y-4`}>
         <p className="text-sm text-zinc-600 dark:text-zinc-400">{t('mail.intro')}</p>
         {loadError ? (
-          <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+          <LoadError
+            onRetry={() => {
+              setLoadError(false)
+              void load()
+            }}
+          >
             {t('mail.loadError')}
-          </p>
+          </LoadError>
         ) : null}
         {!status && !loadError ? <LoadingText>{t('common:loading')}</LoadingText> : null}
         {status && health ? (
@@ -144,10 +152,10 @@ export function MailSection({ onChanged }: { onChanged: () => void }) {
           </>
         ) : null}
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => void verify()} loading={busy === 'verify'} disabled={busy !== null}>
+          <Button onClick={() => void verify()} loading={busy === 'verify'} disabled={!canSend}>
             {busy === 'verify' ? t('mail.verifying') : t('mail.verify')}
           </Button>
-          <Button onClick={() => void sendTest()} loading={busy === 'test'} disabled={busy !== null}>
+          <Button onClick={() => void sendTest()} loading={busy === 'test'} disabled={!canSend}>
             {busy === 'test' ? t('mail.sending') : t('mail.sendTest')}
           </Button>
         </div>

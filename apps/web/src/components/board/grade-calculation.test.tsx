@@ -55,3 +55,48 @@ describe('grade calculation explanation', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 })
+
+describe('numbers that explain the result', () => {
+  it('shows products of quarter weights exactly and names the rounding of the whole average', () => {
+    const base = planWithGrades({ 'INF-101': 1.3, 'INF-102': 2.0 })
+    renderCalculation({
+      ...base,
+      modules: base.modules.map((module) =>
+        module.code === 'INF-101' ? { ...module, credits: 2.5 } : module,
+      ),
+      rules: {
+        ...base.rules,
+        finalRounding: { mode: 'truncate', precision: 1 },
+        aggregation: {
+          id: 'gesamt',
+          label: 'Gesamtnote',
+          weightMode: 'credits',
+          roundResult: { mode: 'round_half_up', precision: 1 },
+          children: [
+            { kind: 'module', code: 'INF-101', factor: 0.5 },
+            { kind: 'module', code: 'INF-102' },
+          ],
+        },
+      },
+    })
+    const row = screen.getByRole('row', { name: /Grundlagen der Programmierung/ })
+    expect(
+      within(row)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    ).toEqual(['Grundlagen der Programmierung', '1,3', '1,25', '1,625'])
+    // (1.625 + 16) / 9.25 = 1.905…, rounded to 1.9 before the final rounding.
+    expect(screen.getByText('Dieser Durchschnitt wird zuerst auf 1,9 gerundet.')).toBeInTheDocument()
+    expect(screen.getByText(/Genauer Wert 1,9,/)).toBeInTheDocument()
+  })
+
+  it('writes percentages the way each language does', async () => {
+    const plan = planWithGrades({ 'INF-101': 1.3, 'BA-601': 2.0 })
+    const { unmount } = renderCalculation(plan)
+    expect(screen.getAllByText(/^\d+ %$/).length).toBeGreaterThan(0)
+    unmount()
+    await i18n.changeLanguage('en')
+    renderCalculation(plan)
+    expect(screen.getAllByText(/^\d+%$/).length).toBeGreaterThan(0)
+  })
+})

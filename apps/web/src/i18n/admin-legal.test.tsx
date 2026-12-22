@@ -47,9 +47,13 @@ describe('admin dashboard in English', () => {
       id: 'u1',
       email: 'studi@example.org',
       emailVerified: false,
-      createdAt: '2026-09-01T10:00:00Z',
+      role: 'user',
+      // Noon in the time zone of the test run, so the page shows this day everywhere.
+      createdAt: new Date(2026, 8, 1, 12).toISOString(),
       lastActiveAt: null,
       plans: 1,
+      planLimit: null,
+      unlimitedChat: false,
       activeShares: 2,
       reminders: false,
     },
@@ -58,7 +62,7 @@ describe('admin dashboard in English', () => {
   it('shows English labels, English number formatting and action messages', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
-      if (url === '/api/admin/me') return respond({ email: 'admin@example.org' })
+      if (url === '/api/admin/me') return respond({ email: 'admin@example.org', role: 'admin' })
       if (url === '/api/admin/stats') return respond(stats)
       if (url.startsWith('/api/admin/users?q=')) return respond({ users })
       if (url === '/api/admin/audit')
@@ -133,7 +137,7 @@ describe('legal pages in English', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Datenschutzerklärung' })).toBeInTheDocument()
     expect(screen.queryByText(/courtesy translation/)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Kontoseite' })).toHaveAttribute('href', '/account')
-    expect(screen.getByText(/Wir führen keine Zugriffsprotokolle mit IP-Adressen/)).toBeInTheDocument()
+    expect(screen.getByText(/protokolliert jede Anfrage mit deiner IP-Adresse/)).toBeInTheDocument()
   })
 
   it('marks the legal notice as a courtesy translation and switches to German', async () => {

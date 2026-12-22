@@ -1,13 +1,13 @@
 import { createPlanFromPreset, type Plan, setModuleResult } from '@study-plan/shared'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import i18n from '../i18n/index.ts'
 import { createAppRouter } from '../router.tsx'
 import { createGuestStore, GuestStoreContext } from '../store/guest-store.ts'
 import { examplePreset, examplePreset2027 } from '../test/fixtures.ts'
-import { UPDATE_DRAFT_KEY } from './update-programme-page.tsx'
+import { UPDATE_DRAFT_KEY, updateDraftKey } from './update-programme-page.tsx'
 
 const makePlan = (): Plan =>
   setModuleResult(
@@ -118,7 +118,42 @@ describe('updating the programme data', () => {
     expect(plan.preset.poVersion).toBe('PO 2027 (fiktiv)')
     expect(screen.getAllByText(/PO 2027 \(fiktiv\)/).length).toBeGreaterThan(0)
     expect(screen.getByTestId('overall-grade')).not.toHaveTextContent('–')
+    expect(window.sessionStorage.getItem(updateDraftKey('plan-test'))).toBeNull()
+  })
+
+  it('keeps one draft per plan and opens the right one when the plan changes', async () => {
+    const { user, store } = renderApp()
+    const university = await screen.findByLabelText('Hochschule')
+    await user.clear(university)
+    await user.type(university, 'Uni A')
+
+    act(() => store.replacePlan({ ...makePlan(), id: 'plan-b' }))
+    expect(screen.getByLabelText('Hochschule')).toHaveValue('Beispiel-Universität')
+    act(() => store.replacePlan(makePlan()))
+    expect(screen.getByLabelText('Hochschule')).toHaveValue('Uni A')
+  })
+
+  it('still opens a draft saved when all plans shared one key', async () => {
+    const draft = { universityName: 'Uni A', programmeName: 'Informatik', planId: 'plan-test' }
+    window.sessionStorage.setItem(UPDATE_DRAFT_KEY, JSON.stringify(draft))
+    renderApp()
+    expect(await screen.findByLabelText('Hochschule')).toHaveValue('Uni A')
     expect(window.sessionStorage.getItem(UPDATE_DRAFT_KEY)).toBeNull()
+    // Drafts are written shortly after the last change.
+    await waitFor(() =>
+      expect(window.sessionStorage.getItem(updateDraftKey('plan-test')) ?? '').toContain('Uni A'),
+    )
+  })
+
+  it('warns about modules of the answer that the grade calculation leaves out', async () => {
+    const { user } = renderApp()
+    await user.click(await screen.findByRole('button', { name: 'Prompt erstellen' }))
+    const extra = { ...examplePreset2027.modules[0], code: 'NEU-1' }
+    await pasteAndCheck(
+      user,
+      fenced({ ...examplePreset2027, modules: [...examplePreset2027.modules, extra] }),
+    )
+    expect(await screen.findByText(/fehlt in der Notenberechnung.*NEU-1/)).toBeInTheDocument()
   })
 
   it('says that nothing changes when the answer matches the plan', async () => {

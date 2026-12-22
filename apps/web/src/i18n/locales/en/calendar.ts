@@ -24,7 +24,7 @@ export const calendar: Messages<typeof de> = {
     name: 'Name (optional)',
     namePlaceholder: 'e.g. major, minor subject',
     privacy:
-      'The address contains a personal key. We store it encrypted, never show it again and only use it to fetch your timetable. More in the <privacy>privacy policy</privacy>.',
+      'The address contains a personal key. We store it encrypted, only use it to fetch your timetable and don’t show it on the website again. It is included when you download your data. More in the <privacy>privacy policy</privacy>.',
     errors: {
       invalid_url:
         'That isn’t a Stud.IP calendar address. It must start with https://{{host}}/dispatch.php/ical/index/.',
@@ -59,14 +59,17 @@ export const calendar: Messages<typeof de> = {
     refresh: 'Sync now',
     tooSoon: 'Just synced. Try again in a minute.',
     changeLink: 'Edit',
+    changeLinkFor: 'Edit “{{name}}”',
     cancelChange: 'Cancel',
     remove: 'Remove',
-    removeTitle: 'Remove the Stud.IP connection?',
+    removeFor: 'Remove “{{name}}”',
+    removeTitle: 'Remove the Stud.IP connection “{{name}}”?',
     removeBody:
-      'The connection and its dates are deleted. Your calendars then show only the dates of the other connections.',
+      'The connection, its dates and your choices for it are deleted, and so are the calendars that show only this connection. Their subscription URLs stop working. Calendars with several connections stay and show only the dates of the others.',
     removeLastBody:
       'This is your last Stud.IP connection. It, all dates, your choices and every subscription URL are deleted. Subscribed calendars stop receiving dates.',
     removeConfirm: 'Remove',
+    removed: '“{{name}}” is removed.',
   },
   feeds: {
     title: 'Your calendars',
@@ -94,6 +97,7 @@ export const calendar: Messages<typeof de> = {
     deleteTitle: 'Delete “{{name}}”?',
     deleteBody: 'Anyone subscribed to this calendar stops receiving dates.',
     deleteConfirm: 'Delete',
+    deleted: '“{{name}}” is deleted.',
     add: 'Add calendar',
     perSubject: 'One calendar per subject',
     mixAll: 'All connections in one calendar',
@@ -139,6 +143,7 @@ export const calendar: Messages<typeof de> = {
     merge: 'Merge',
     mergeTitle: 'Merge “{{subject}}” into another subject',
     mergeHint: 'All courses of this subject move to the subject you choose.',
+    moved: 'Now in the subject “{{subject}}”.',
     movedFrom: 'In Stud.IP: {{subject}}',
     target: 'Subject',
     fromStudip: '(as in Stud.IP)',

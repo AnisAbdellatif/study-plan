@@ -1,10 +1,12 @@
-import type {
-  AreaChoiceStatus,
-  ChoiceArea,
-  Plan,
-  PlanModule,
-  PlanSemester,
-  SemesterLoad,
+import {
+  type AreaChoiceStatus,
+  type ChoiceArea,
+  type GradeRules,
+  MAX_SEMESTERS,
+  type Plan,
+  type PlanModule,
+  type PlanSemester,
+  type SemesterLoad,
 } from '@study-plan/shared'
 import {
   ArrowLeft,
@@ -68,6 +70,7 @@ function SemesterMenu({
   actions: BoardActions
 }) {
   const { t } = useTranslation('board')
+  const full = count >= MAX_SEMESTERS
   return (
     <MenuRoot>
       <MenuTrigger
@@ -83,14 +86,17 @@ function SemesterMenu({
         <EllipsisVertical aria-hidden className="size-4" />
       </MenuTrigger>
       <MenuContent>
-        <MenuItem onClick={() => actions.onInsertSemester(index)}>
-          <ArrowLeftToLine aria-hidden className="size-4" />
-          {t('semesterMenu.insertBefore')}
-        </MenuItem>
-        <MenuItem onClick={() => actions.onInsertSemester(index + 1)}>
-          <ArrowRightToLine aria-hidden className="size-4" />
-          {t('semesterMenu.insertAfter')}
-        </MenuItem>
+        <MenuGroup>
+          {full ? <MenuGroupLabel>{t('semesterMenu.full', { max: MAX_SEMESTERS })}</MenuGroupLabel> : null}
+          <MenuItem disabled={full} onClick={() => actions.onInsertSemester(index)}>
+            <ArrowLeftToLine aria-hidden className="size-4" />
+            {t('semesterMenu.insertBefore')}
+          </MenuItem>
+          <MenuItem disabled={full} onClick={() => actions.onInsertSemester(index + 1)}>
+            <ArrowRightToLine aria-hidden className="size-4" />
+            {t('semesterMenu.insertAfter')}
+          </MenuItem>
+        </MenuGroup>
         <MenuSeparator />
         <MenuItem disabled={index === 0} onClick={() => actions.onMoveSemester(semesterId, index - 1)}>
           <ArrowLeft aria-hidden className="size-4" />
@@ -188,7 +194,7 @@ export interface SemesterColumnProps {
   choices?: readonly ChoiceArea[]
   /** Area choices such as the Nebenfach, shown with the tiles in the backlog only. */
   areaChoices?: readonly AreaChoiceStatus[]
-  passThreshold: number
+  rules: GradeRules
   creditLabel: string
   showCode: boolean
   destinations: readonly Destination[]
@@ -208,7 +214,7 @@ export const SemesterColumn = memo(function SemesterColumn({
   column,
   choices = NO_CHOICES,
   areaChoices = NO_AREA_CHOICES,
-  passThreshold,
+  rules,
   creditLabel,
   showCode,
   destinations,
@@ -230,6 +236,8 @@ export const SemesterColumn = memo(function SemesterColumn({
   const [query, setQuery] = useState('')
   const isBacklog = column.id === null
   const searchable = isBacklog && column.entries.length > 0
+  // Without entries the field is gone, and its text must not filter modules that arrive later.
+  if (!searchable && query !== '') setQuery('')
   const filtering = searchable && query.trim() !== ''
   const customLabel = t('card.custom')
   const visible = column.entries.filter(
@@ -237,6 +245,7 @@ export const SemesterColumn = memo(function SemesterColumn({
       !filtering ||
       (entry.kind === 'module' && moduleMatchesQuery(entry.module, query, showCode, customLabel)),
   )
+  const lastIndex = column.entries.at(-1)?.index ?? 0
   const semesterDestinations = useMemo(
     () => destinations.filter((destination) => destination.id !== null),
     [destinations],
@@ -308,36 +317,39 @@ export const SemesterColumn = memo(function SemesterColumn({
             id={headingId}
             tabIndex={-1}
             className={cn(
-              'flex-1 text-sm font-semibold',
+              'min-w-0 flex-1 text-sm font-semibold break-words',
               column.isCurrent && 'text-indigo-900 dark:text-indigo-100',
               isBacklog && 'text-zinc-700 dark:text-zinc-300',
             )}
           >
             {column.title}
           </h2>
-          <div className="flex items-center gap-1">
+          {column.id !== null && column.index !== null ? (
+            <SemesterMenu
+              semesterId={column.id}
+              index={column.index}
+              count={semesterCount}
+              title={column.title}
+              kind={column.kind ?? 'regular'}
+              actions={actions}
+            />
+          ) : null}
+        </div>
+        {/* On a line of their own: in a narrow column they would push the menu button out of it. */}
+        {isSemester && (column.kind !== 'regular' || column.isCurrent) ? (
+          <div className="mt-0.5 flex flex-wrap items-center gap-1">
             {column.kind !== null && column.kind !== 'regular' ? (
-              <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-medium text-zinc-700 ring-1 ring-zinc-300 dark:bg-zinc-950/60 dark:text-zinc-300 dark:ring-zinc-700">
+              <span className="rounded-full bg-white/80 px-2 py-0.5 text-[0.6875rem] font-medium text-zinc-700 ring-1 ring-zinc-300 dark:bg-zinc-950/60 dark:text-zinc-300 dark:ring-zinc-700">
                 {t(`columns.kinds.${column.kind}`)}
               </span>
             ) : null}
             {column.isCurrent ? (
-              <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[11px] font-medium text-white shadow-sm">
+              <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[0.6875rem] font-medium text-white shadow-sm">
                 {t('columns.current')}
               </span>
             ) : null}
-            {column.id !== null && column.index !== null ? (
-              <SemesterMenu
-                semesterId={column.id}
-                index={column.index}
-                count={semesterCount}
-                title={column.title}
-                kind={column.kind ?? 'regular'}
-                actions={actions}
-              />
-            ) : null}
           </div>
-        </div>
+        ) : null}
         <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-zinc-600 dark:text-zinc-400">
           {column.subtitle ? <span>{column.subtitle}</span> : null}
           {column.subtitle ? <span aria-hidden>·</span> : null}
@@ -403,14 +415,17 @@ export const SemesterColumn = memo(function SemesterColumn({
                   setQuery('')
                 }
               }}
-              className="h-8 w-full rounded-lg bg-white pr-8 pl-8 text-sm ring-1 ring-zinc-300 ring-inset [&::-webkit-search-cancel-button]:hidden focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700"
+              className="h-8 w-full rounded-lg bg-white pr-8 pl-8 text-base sm:text-sm ring-1 ring-zinc-300 ring-inset [&::-webkit-search-cancel-button]:hidden focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700"
             />
             {query !== '' ? (
               <button
                 type="button"
                 aria-label={t('columns.clearSearch')}
-                onClick={() => setQuery('')}
-                className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-1 text-zinc-500 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:hover:text-zinc-100"
+                onClick={() => {
+                  setQuery('')
+                  document.getElementById(searchId)?.focus()
+                }}
+                className="absolute top-1/2 right-1 flex size-6 -translate-y-1/2 items-center justify-center rounded text-zinc-500 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:hover:text-zinc-100"
               >
                 <X aria-hidden className="size-3.5" />
               </button>
@@ -443,6 +458,7 @@ export const SemesterColumn = memo(function SemesterColumn({
               credits={entry.credits}
               columnId={column.id}
               index={entry.index}
+              lastIndex={lastIndex}
               creditLabel={creditLabel}
               destinations={semesterDestinations}
               actions={actions}
@@ -454,12 +470,13 @@ export const SemesterColumn = memo(function SemesterColumn({
               module={entry.module}
               columnId={column.id}
               index={entry.index}
+              lastIndex={lastIndex}
               chosen={entry.chosen && column.id !== null}
               group={entry.group}
               selectable={entry.selectable}
               selected={entry.selected}
               selecting={entry.selecting}
-              passThreshold={passThreshold}
+              rules={rules}
               creditLabel={creditLabel}
               showCode={showCode}
               notes={entry.notes}

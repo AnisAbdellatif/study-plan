@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BrandMark } from '../components/brand-logo.tsx'
 import { Button } from '../components/ui/button.tsx'
@@ -74,6 +74,12 @@ export function LegalPage({
 }) {
   const { t, i18n } = useTranslation('legal')
   const missing = missingOperatorDetails()
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  // The button goes away with the note; the heading, now in German, takes the focus.
+  const showGerman = async () => {
+    await i18n.changeLanguage('de')
+    headingRef.current?.focus()
+  }
   return (
     <main className="mx-auto w-full max-w-5xl px-4 pt-6 pb-12 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -91,12 +97,18 @@ export function LegalPage({
 
       <header className="mt-10 max-w-3xl">
         <p className="text-sm font-medium text-indigo-700 dark:text-indigo-300">{t('eyebrow')}</p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
+        <h1
+          ref={headingRef}
+          tabIndex={-1}
+          className="mt-1 text-3xl font-semibold tracking-tight outline-none sm:text-4xl"
+        >
+          {title}
+        </h1>
         {updated ? <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{updated}</p> : null}
         {currentLocale() !== 'de' ? (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-indigo-50 px-4 py-3 text-sm text-indigo-950 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-100 dark:ring-indigo-900">
             <p>{t('courtesyTranslation.note')}</p>
-            <Button size="sm" lang="de" onClick={() => void i18n.changeLanguage('de')}>
+            <Button size="sm" onClick={() => void showGerman()}>
               {t('courtesyTranslation.switchToGerman')}
             </Button>
           </div>

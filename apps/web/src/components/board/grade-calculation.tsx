@@ -13,6 +13,9 @@ import { describeRounding, formatGrade, formatGradeString } from '../../lib/form
 const formatNumber = (value: number, maximumFractionDigits = 3): string =>
   new Intl.NumberFormat(currentIntlLocale(), { maximumFractionDigits }).format(value)
 
+const formatPercent = (value: number): string =>
+  new Intl.NumberFormat(currentIntlLocale(), { style: 'percent' }).format(value)
+
 const tableClass = 'w-full min-w-[22rem] text-left text-sm tabular-nums'
 const headClass = 'py-1 pr-3 text-xs font-medium text-zinc-600 dark:text-zinc-400'
 
@@ -61,7 +64,12 @@ function ModuleTable({ node, names }: { node: TraceNode; names: ReadonlyMap<stri
   const products = modules.reduce((sum, module) => sum + module.grade * module.weight, 0)
   return (
     <>
-      <div className="overflow-x-auto">
+      <section
+        aria-label={t('assistant.scrollArea')}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users scroll the wide table with the arrow keys
+        tabIndex={0}
+        className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-indigo-500"
+      >
         <table className={tableClass}>
           <thead>
             <tr>
@@ -77,22 +85,22 @@ function ModuleTable({ node, names }: { node: TraceNode; names: ReadonlyMap<stri
                 <td className="py-1 pr-3">{names.get(module.code) ?? module.code}</td>
                 <td className="py-1 pr-3 text-right">{formatGrade(module.grade)}</td>
                 <td className="py-1 pr-3 text-right">{formatNumber(module.weight)}</td>
-                <td className="py-1 text-right">{formatNumber(module.grade * module.weight, 2)}</td>
+                <td className="py-1 text-right">{formatNumber(module.grade * module.weight)}</td>
               </tr>
             ))}
             <tr className="border-t-2 border-zinc-300 font-medium dark:border-zinc-700">
               <td className="py-1 pr-3">{t('summary.calc.sum')}</td>
               <td />
               <td className="py-1 pr-3 text-right">{formatNumber(weights)}</td>
-              <td className="py-1 text-right">{formatNumber(products, 2)}</td>
+              <td className="py-1 text-right">{formatNumber(products)}</td>
             </tr>
           </tbody>
         </table>
-      </div>
+      </section>
       {node.value !== null ? (
         <p className="mt-2 text-sm">
           {t('summary.calc.division', {
-            products: formatNumber(products, 2),
+            products: formatNumber(products),
             weights: formatNumber(weights),
             mean: formatNumber(Number(node.value)),
           })}
@@ -122,7 +130,12 @@ function CombineTable({ node, names }: { node: TraceNode; names: ReadonlyMap<str
   const total = rows.reduce((sum, row) => sum + row.weight, 0)
   return (
     <>
-      <div className="overflow-x-auto">
+      <section
+        aria-label={t('assistant.scrollArea')}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users scroll the wide table with the arrow keys
+        tabIndex={0}
+        className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-indigo-500"
+      >
         <table className={tableClass}>
           <thead>
             <tr>
@@ -138,14 +151,12 @@ function CombineTable({ node, names }: { node: TraceNode; names: ReadonlyMap<str
                 <td className="py-1 pr-3">{row.name}</td>
                 <td className="py-1 pr-3 text-right">{formatNumber(row.grade)}</td>
                 <td className="py-1 pr-3 text-right">{formatNumber(row.weight)}</td>
-                <td className="py-1 text-right">
-                  {total > 0 ? `${formatNumber((row.weight / total) * 100, 0)} %` : '–'}
-                </td>
+                <td className="py-1 text-right">{total > 0 ? formatPercent(row.weight / total) : '–'}</td>
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      </section>
       {node.value !== null ? (
         <p className="mt-2 text-sm">
           {t('summary.calc.combined', { mean: formatNumber(Number(node.value)) })}
@@ -214,9 +225,11 @@ function GroupSection({
         <p className="text-sm text-zinc-600 dark:text-zinc-400">{t('summary.calc.noGradeInGroup')}</p>
       )}
 
-      {node.rounded !== null && !isRoot ? (
+      {node.rounded !== null ? (
         <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          {t('summary.calc.roundedInto', { grade: formatGradeString(node.rounded) })}
+          {t(isRoot ? 'summary.calc.roundedRoot' : 'summary.calc.roundedInto', {
+            grade: formatGradeString(node.rounded),
+          })}
         </p>
       ) : null}
       <OtherModules modules={others} names={names} />
@@ -239,7 +252,7 @@ export function GradeCalculation({ plan, overall }: { plan: Plan; overall: Overa
           <GroupSection node={root} names={names} depth={0} />
           <p className="rounded-lg bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-950 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-100 dark:ring-indigo-900">
             {t('summary.calc.final', {
-              exact: formatNumber(Number(root.value ?? overall.value), 4),
+              exact: formatNumber(Number(root.rounded ?? root.value ?? overall.value), 4),
               rounding: describeRounding(plan.rules.finalRounding),
               grade: formatGradeString(overall.value),
             })}

@@ -186,7 +186,11 @@ export const planShare = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
   },
-  (table) => [index('plan_share_plan_id_idx').on(table.planId)],
+  // At most one active link per plan, enforced by the database.
+  (table) => [
+    index('plan_share_plan_id_idx').on(table.planId),
+    uniqueIndex('plan_share_active_idx').on(table.planId).where(sql`revoked_at is null`),
+  ],
 )
 
 /** E-mail reminder settings. Reminders are opt-in: without a row they are off. */
@@ -269,7 +273,8 @@ export const calendarSource = pgTable(
   },
   (table) => [
     index('calendar_source_user_id_idx').on(table.userId),
-    index('calendar_source_last_fetched_at_idx').on(table.lastFetchedAt),
+    // The order in which the sync picks due links, see calendar/sync.ts.
+    index('calendar_source_last_fetched_at_idx').on(table.lastFetchedAt.asc().nullsFirst(), table.id),
   ],
 )
 

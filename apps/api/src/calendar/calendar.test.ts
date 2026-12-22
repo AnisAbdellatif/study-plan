@@ -12,12 +12,13 @@ import {
   slotKey,
   withSubjectColors,
 } from '@study-plan/shared'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parseCalendar, renderCalendar } from './ics.ts'
+import { applyChange } from './merge.ts'
 import { decryptSourceUrl, encryptSourceUrl, feedToken, isFeedToken } from './secrets.ts'
 import { fetchSourceCalendar, MAX_CALENDAR_BYTES, parseSourceUrl } from './source.ts'
 import { splitTitle, subjectOf, toCalendarEvent } from './studip.ts'
-import { alertItems, diffEvents } from './sync.ts'
+import { alertItems, diffEvents, keepSubjects, readSelection } from './sync.ts'
 
 /** Shaped like Stud.IP's export (Uni Hannover, 2026): folded lines, escaped commas, "(fällt aus)". */
 const SAMPLE = readFileSync(new URL('./fixtures/studip-sample.ics', import.meta.url), 'utf8')
@@ -94,6 +95,44 @@ describe('reading iCalendar', () => {
   it('refuses text that is no calendar', () => {
     expect(parseCalendar('<html>Login</html>')).toBeNull()
   })
+
+  it('refuses a calendar that breaks off, wherever that is', () => {
+    expect(parseCalendar(`${SAMPLE}\r\n \r\n`)?.events).toHaveLength(21)
+    const lastEvent = SAMPLE.lastIndexOf('BEGIN:VEVENT')
+    for (const end of [lastEvent, lastEvent + 40, SAMPLE.lastIndexOf('END:VCALENDAR')])
+      expect(parseCalendar(SAMPLE.slice(0, end)), String(end)).toBeNull()
+    expect(parseCalendar(`${SAMPLE.slice(0, lastEvent + 40)}\r\nEND:VCALENDAR`)).toBeNull()
+  })
+
+  it('gives a date without an end its whole day, also when the clocks change', () => {
+    const calendar = parseCalendar(
+      [
+        'BEGIN:VCALENDAR',
+        'BEGIN:VEVENT',
+        'UID:a',
+        'DTSTART;VALUE=DATE:20261025',
+        'END:VEVENT',
+        'BEGIN:VEVENT',
+        'UID:b',
+        'DTSTART;VALUE=DATE:20261224',
+        'DTEND;VALUE=DATE:20270107',
+        'END:VEVENT',
+        'END:VCALENDAR',
+      ].join('\r\n'),
+    )
+    expect(calendar?.events.map(({ start, end }) => [start, end])).toEqual([
+      ['2026-10-24T22:00:00.000Z', '2026-10-25T23:00:00.000Z'],
+      ['2026-12-23T23:00:00.000Z', '2027-01-06T23:00:00.000Z'],
+    ])
+  })
+
+  it('creates a formatter per time zone, not per date', () => {
+    parseCalendar(SAMPLE)
+    const created = vi.spyOn(Intl, 'DateTimeFormat')
+    expect(parseCalendar(SAMPLE)?.events).toHaveLength(21)
+    expect(created).not.toHaveBeenCalled()
+    created.mockRestore()
+  })
 })
 
 describe('understanding Stud.IP titles', () => {
@@ -119,6 +158,36 @@ describe('understanding Stud.IP titles', () => {
     expect(subjectOf('Tutorium Analysis I (Gruppe 3)')).toBe('Analysis I')
     expect(subjectOf('Übungsblattbesprechung')).toBe('Übungsblattbesprechung')
     expect(subjectOf('Übung')).toBe('Übung')
+  })
+
+  it('leaves out the words between "Übung" and the subject', () => {
+    expect(subjectOf('Übung zu Rechnernetze')).toBe('Rechnernetze')
+    expect(subjectOf('Übung zur Vorlesung Analysis I')).toBe('Analysis I')
+    expect(subjectOf('Tutorium zu den Grundlagen der Physik')).toBe('Grundlagen der Physik')
+    expect(subjectOf('Exercises for Numerics')).toBe('Numerics')
+    expect(subjectOf('Übung: Zur Geschichte der Technik')).toBe('Zur Geschichte der Technik')
+  })
+
+  it('takes groups off the end but not the word in a title', () => {
+    for (const title of [
+      'Analysis I Gruppe 3',
+      'Analysis I - Gr. 2',
+      'Analysis I, Group B',
+      'Analysis I Gruppe3',
+      'Analysis I (Übungsgruppe 3)',
+    ])
+      expect(subjectOf(title), title).toBe('Analysis I')
+    for (const title of ['Lie-Gruppen', 'Endliche Gruppen', 'Lie Groups', 'Arbeit in der Gruppe'])
+      expect(subjectOf(title), title).toBe(title)
+  })
+
+  it('names dates without a title, and keeps long titles usable as keys', () => {
+    expect(splitTitle('')).toMatchObject({ course: '–', name: '–', cancelled: false })
+    expect(splitTitle('(fällt aus)')).toMatchObject({ course: '–', cancelled: true })
+    expect(splitTitle(`${'x'.repeat(479)}😀`).course).toBe('x'.repeat(479))
+    const { course } = splitTitle(`Vorlesung: ${'x'.repeat(600)}`)
+    const key = slotKey(course, '5|08:15|09:45')
+    expect(calendarSelectionSchema.safeParse({ excludedSlots: [key] }).success).toBe(true)
   })
 
   it('finds the subjects of the sample', () => {
@@ -286,6 +355,38 @@ describe('calendar links', () => {
       }),
     ).toEqual({ ok: false, error: 'unreachable' })
   })
+
+  const url = 'https://studip.uni-hannover.de/dispatch.php/ical/index/Ab12Cd34'
+
+  it('reports a calendar with too many dates instead of leaving some out', async () => {
+    const dates = Array.from(
+      { length: 5001 },
+      (_, index) => `BEGIN:VEVENT\r\nUID:${index}\r\nDTSTART:20261013T130000Z\r\nEND:VEVENT\r\n`,
+    )
+    const answer = (count: number) => async () =>
+      new Response(`BEGIN:VCALENDAR\r\n${dates.slice(0, count).join('')}END:VCALENDAR\r\n`)
+    expect(await fetchSourceCalendar(url, answer(5001))).toEqual({ ok: false, error: 'too_large' })
+    expect((await fetchSourceCalendar(url, answer(5000))).ok).toBe(true)
+  })
+
+  it.each([404, 302, 500])('closes the connection of an answer it does not read (%i)', async (status) => {
+    const cancel = vi.fn()
+    await fetchSourceCalendar(url, async () => new Response(new ReadableStream({ cancel }), { status }))
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it('tells a timeout while reading from a broken connection', async () => {
+    const breaking = (error: Error) => async () =>
+      new Response(new ReadableStream({ pull: (controller) => controller.error(error) }))
+    expect(await fetchSourceCalendar(url, breaking(new DOMException('', 'TimeoutError')))).toEqual({
+      ok: false,
+      error: 'timeout',
+    })
+    expect(await fetchSourceCalendar(url, breaking(new TypeError('terminated')))).toEqual({
+      ok: false,
+      error: 'unreachable',
+    })
+  })
 })
 
 describe('secrets', () => {
@@ -368,6 +469,34 @@ describe('changes', () => {
     expect(diffEvents(events, next, settings({ excludedSubjects: ['Rechnernetze'] }), now)).toEqual([])
   })
 
+  it('follows every date of a series that shares one UID', () => {
+    const series = [0, 1, 2, 3].map((index) => ({ ...lecture(index), uid: 'series' }))
+    expect(diffEvents(series, [...series].reverse(), settings(), now)).toEqual([])
+    const moved = { start: '2026-10-28T14:00:00.000Z', end: '2026-10-28T15:30:00.000Z' }
+    const next = series.flatMap((event, index) =>
+      index === 1 ? [] : index === 2 ? [{ ...event, ...moved }] : [event],
+    )
+    const kinds = diffEvents(series, next, settings(), now).map(({ kind, start }) => [kind, start])
+    expect(kinds).toEqual([
+      ['moved', moved.start],
+      ['removed', lecture(2).start],
+    ])
+  })
+
+  it('does not report whole days as moved because they now have a length', () => {
+    const day = { ...lecture(2), slot: '2|00:00|00:00', start: '2026-10-26T23:00:00.000Z' }
+    const next = { ...day, end: '2026-10-27T23:00:00.000Z' }
+    expect(diffEvents([{ ...day, end: day.start }], [next], settings(), now)).toEqual([])
+  })
+
+  it('passes on the old and new end of a moved date', () => {
+    const longer = { ...lecture(2), end: '2026-10-27T16:30:00.000Z' }
+    const changes = diffEvents([lecture(2)], [longer], settings(), now)
+    expect(alertItems(changes, [longer], settings(), 'de')).toEqual([
+      expect.objectContaining({ kind: 'moved', end: longer.end, previousEnd: lecture(2).end }),
+    ])
+  })
+
   it('groups many new dates of one course into one alert row', () => {
     const added = events
       .filter((event) => event.course === 'Vorlesung: Datenbanksysteme')
@@ -425,5 +554,64 @@ describe('grouping courses', () => {
     expect(new Set(dates.map(({ event }) => eventTitle(event, chosen, LABELS)))).toEqual(
       new Set(['DBRN · Vorlesung']),
     )
+  })
+})
+
+describe('stored choices', () => {
+  it('survive a single entry that cannot be read', () => {
+    const good = calendarSelectionSchema.parse({
+      subjects: { Analysis: { shortName: 'Ana', color: 'gold' } },
+      excludedCourses: ['Vorlesung: Analysis'],
+      hiddenEvents: ['a', 'b'],
+      courseSubjects: { 'Übung: Analysis': 'Analysis' },
+    })
+    expect(
+      readSelection({
+        ...good,
+        subjects: { ...good.subjects, '': { color: 'gold' }, Physik: { color: 'nope' } },
+        excludedCourses: ['', ...good.excludedCourses],
+        excludedSlots: 'x',
+        hiddenEvents: ['a', 1, 'b'],
+        courseSubjects: { ...good.courseSubjects, Physik: '' },
+      }),
+    ).toEqual(good)
+    for (const nothing of [null, undefined, 'x', []])
+      expect(readSelection(nothing)).toEqual(calendarSelectionSchema.parse({}))
+  })
+
+  it('still apply when the subject of a known course is read differently now', () => {
+    const [event] = sampleEvents()
+    if (!event) throw new Error('no event')
+    const stored = { ...event, course: 'Übung zu Analysis', subject: 'zu Analysis' }
+    const read = (course: string) => ({ ...event, course, subject: 'Analysis' })
+    expect(
+      keepSubjects([stored], [read('Übung zu Analysis'), read('Analysis')]).map(({ subject }) => subject),
+    ).toEqual(['zu Analysis', 'Analysis'])
+    expect(keepSubjects([{ ...stored, subject: '' }], [read('Übung zu Analysis')])[0]?.subject).toBe(
+      'Analysis',
+    )
+  })
+})
+
+describe('applyChange', () => {
+  it('adds, changes and removes only what differs from the base', () => {
+    const base = { list: ['a', 'b'], map: { x: { n: 1, c: 'red' }, y: { n: 1 } }, flag: true }
+    const next = { list: ['b', 'c'], map: { x: { n: 2, c: 'red' } }, flag: true }
+    const stored = {
+      list: ['a', 'b', 'd'],
+      map: { x: { n: 1, c: 'blue' }, y: { n: 1 }, z: { n: 9 } },
+      flag: false,
+    }
+    expect(applyChange<unknown>(stored, base, next)).toEqual({
+      list: ['b', 'd', 'c'],
+      map: { x: { n: 2, c: 'blue' }, z: { n: 9 } },
+      flag: false,
+    })
+    expect(applyChange(stored, base as never, base as never)).toEqual(stored)
+  })
+
+  it('treats course titles as plain keys', () => {
+    const next = JSON.parse('{"__proto__": {"color": "gold"}, "constructor": {"color": "gold"}}')
+    expect(Object.keys(applyChange({}, {}, next))).toEqual(['__proto__', 'constructor'])
   })
 })

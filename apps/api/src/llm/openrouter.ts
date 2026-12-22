@@ -25,6 +25,9 @@ export interface OpenRouterOptions {
   fetch?: typeof fetch
 }
 
+const errorSchema = z.object({ code: z.number().optional().catch(undefined), message: z.string().optional() })
+const errorBodySchema = z.object({ error: errorSchema })
+
 /** The OpenAI-compatible wire format of OpenRouter's /chat/completions. Only what we read is validated. */
 const responseSchema = z.object({
   model: z.string().optional(),
@@ -32,6 +35,7 @@ const responseSchema = z.object({
     .array(
       z.object({
         finish_reason: z.string().nullish(),
+        error: errorSchema.nullish(),
         message: z.object({
           content: z.string().nullish(),
           tool_calls: z
@@ -78,8 +82,6 @@ const modelEndpointsSchema = z.object({
   }),
 })
 
-const errorBodySchema = z.object({ error: z.object({ message: z.string().optional() }).optional() })
-
 function toWire(message: LlmMessage) {
   switch (message.role) {
     case 'system':
@@ -107,7 +109,17 @@ function toWire(message: LlmMessage) {
 function errorKind(status: number): LlmError['kind'] {
   if (status === 429) return 'rate_limited'
   if (status === 408) return 'timeout'
-  return status >= 500 ? 'unavailable' : 'rejected'
+  // 404: no provider serves the model under our privacy rules.
+  return status >= 500 || status === 404 ? 'unavailable' : 'rejected'
+}
+
+/** The provider's message helps operators; it never contains the prompt. */
+const answeredError = (status: number, message?: string) =>
+  new LlmError(errorKind(status), `OpenRouter answered ${status}${message ? `: ${message}` : ''}`, status)
+
+function requestError(error: unknown): LlmError {
+  const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+  return new LlmError(timedOut ? 'timeout' : 'unavailable', 'OpenRouter request failed')
 }
 
 /** A language model reached through OpenRouter. The API key never leaves the server. */
@@ -138,22 +150,19 @@ export function createOpenRouterClient(options: OpenRouterOptions): LlmClient {
         signal: AbortSignal.any(signals),
       })
     } catch (error) {
-      const timedOut =
-        error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
-      throw new LlmError(timedOut ? 'timeout' : 'unavailable', 'OpenRouter request failed')
+      throw requestError(error)
     }
 
-    if (!response.ok) {
-      // The provider's message helps operators; it never contains the prompt.
-      const parsed = errorBodySchema.safeParse(await response.json().catch(() => null))
-      const detail = parsed.success ? parsed.data.error?.message : undefined
-      throw new LlmError(
-        errorKind(response.status),
-        `OpenRouter answered ${response.status}${detail ? `: ${detail}` : ''}`,
-        response.status,
-      )
-    }
-    return response.json().catch(() => null)
+    const body: unknown = await response.json().catch((error: unknown) => {
+      // Text that is no JSON has an unexpected shape; anything else means the answer broke off.
+      if (!response.ok || error instanceof SyntaxError) return null
+      throw requestError(error)
+    })
+    const failure = errorBodySchema.safeParse(body).data?.error
+    if (!response.ok) throw answeredError(response.status, failure?.message)
+    // OpenRouter sends the 200 before the provider answers, so a later failure is only in the body.
+    if (failure) throw answeredError(failure.code ?? 502, failure.message)
+    return body
   }
 
   return {
@@ -169,12 +178,13 @@ export function createOpenRouterClient(options: OpenRouterOptions): LlmClient {
                 type: 'function',
                 function: { name: tool.name, description: tool.description, parameters: tool.parameters },
               })),
+              ...(request.toolChoice ? { tool_choice: request.toolChoice } : {}),
             }
           : {}),
         ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}),
         ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
-        // Only route to providers that neither store prompts nor train on them.
-        provider: { data_collection: 'deny' },
+        // Only route to providers that neither store prompts (zdr) nor train on them; without one the request fails.
+        provider: { data_collection: 'deny', zdr: true },
       }
 
       const parsed = responseSchema.safeParse(
@@ -183,6 +193,8 @@ export function createOpenRouterClient(options: OpenRouterOptions): LlmClient {
       if (!parsed.success) throw new LlmError('invalid_response', 'OpenRouter answer has an unexpected shape')
       const [choice] = parsed.data.choices
       if (!choice) throw new LlmError('invalid_response', 'OpenRouter answer has no choices')
+      if (choice.error || choice.finish_reason === 'error')
+        throw answeredError(choice.error?.code ?? 502, choice.error?.message)
 
       return {
         content: choice.message.content ?? '',

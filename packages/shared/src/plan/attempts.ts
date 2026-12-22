@@ -12,7 +12,7 @@ export type AttemptOutcome = 'passed' | 'failed' | 'pending' | 'not_counted'
 
 /**
  * What an attempt means for the attempt count. Not showing up counts as failed; a withdrawal does not count.
- * For graded modules, passing follows from the grade.
+ * For graded modules, passing follows from the grade, or from the result when the grade is missing.
  */
 export function attemptOutcome(
   attempt: Attempt,
@@ -22,8 +22,7 @@ export function attemptOutcome(
   if (attempt.result === 'withdrawn') return 'not_counted'
   if (attempt.result === 'registered') return 'pending'
   if (attempt.result === 'absent') return 'failed'
-  if (module.grading === 'graded') {
-    if (attempt.grade === undefined) return attempt.result === 'failed' ? 'failed' : 'pending'
+  if (module.grading === 'graded' && attempt.grade !== undefined) {
     return attempt.grade <= rules.passThreshold ? 'passed' : 'failed'
   }
   return attempt.result === 'passed' ? 'passed' : 'failed'
@@ -94,7 +93,9 @@ export function attemptEntries(module: PlanModule): AttemptEntry[] {
 
 /**
  * Replaces a module's attempts, numbered in the given order. Attempt limits are not enforced here:
- * a plan records what happened, and validation points out attempts beyond the limit.
+ * a plan records what happened, and validation points out attempts beyond the limit. A graded module may hold a
+ * passed or failed attempt without a grade, because grades that cannot be decrypted are dropped. It may also keep a
+ * grade outside the plan's scale that it already has, e.g. from before a programme update.
  */
 export function setModuleAttempts(plan: Plan, code: string, entries: readonly AttemptEntry[]): Plan {
   const module = findModule(plan, code)
@@ -106,7 +107,10 @@ export function setModuleAttempts(plan: Plan, code: string, entries: readonly At
     switch (entry.kind) {
       case 'graded':
         if (module.grading !== 'graded') throw new PlanError(`Module "${code}" is not graded`)
-        if (!plan.rules.allowedValues.includes(entry.grade)) {
+        if (
+          !plan.rules.allowedValues.includes(entry.grade) &&
+          !module.attempts.some((attempt) => attempt.grade === entry.grade)
+        ) {
           throw new PlanError(`Grade ${entry.grade} is not allowed for this plan`)
         }
         return {
@@ -114,10 +118,6 @@ export function setModuleAttempts(plan: Plan, code: string, entries: readonly At
           result: entry.grade <= plan.rules.passThreshold ? 'passed' : 'failed',
           grade: entry.grade,
         }
-      case 'passed':
-      case 'failed':
-        if (module.grading !== 'pass_fail') throw new PlanError(`Module "${code}" needs a grade`)
-        return { ...base, result: entry.kind }
       default:
         return { ...base, result: entry.kind }
     }

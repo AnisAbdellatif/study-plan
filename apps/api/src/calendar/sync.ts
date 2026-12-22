@@ -7,16 +7,18 @@ import {
   calendarDisplaySchema,
   calendarSelectionSchema,
   calendarSubjects,
+  eventFilter,
   eventTitle,
   groupedEvents,
-  isEventIncluded,
   linkSettings,
   withSubjectColors,
 } from '@study-plan/shared'
-import { and, asc, eq, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, lt, lte, or, sql } from 'drizzle-orm'
+import { purgeChatUsage } from '../chat/settings.ts'
 import type { Config } from '../config.ts'
 import type { Database } from '../db/connection.ts'
 import { calendar, calendarSource, user } from '../db/schema.ts'
+import { loggableError } from '../logging.ts'
 import { type CalendarChangeItem, calendarChangesMail, type Mailer, mailLocale } from '../mail.ts'
 import { UNSUBSCRIBE_PATH, unsubscribeToken } from '../reminders.ts'
 import { decryptSourceUrl } from './secrets.ts'
@@ -47,10 +49,42 @@ export const readDisplay = (value: unknown): CalendarDisplay => {
   return parsed.success ? parsed.data : calendarDisplaySchema.parse({})
 }
 
-export const readSelection = (value: unknown): CalendarSelection => {
+/** The stored choices. A single entry that cannot be read is left out; the others must not be lost with it. */
+export function readSelection(value: unknown): CalendarSelection {
   const parsed = calendarSelectionSchema.safeParse(value)
-  return parsed.success ? parsed.data : calendarSelectionSchema.parse({})
+  if (parsed.success) return parsed.data
+  const fields = new Map(Object.entries(value ?? {}))
+  for (const field of new Set(parsed.error.issues.map((issue) => String(issue.path[0])))) {
+    const bad = new Set(
+      parsed.error.issues.filter(({ path }) => path[0] === field).map(({ path }) => String(path[1] ?? '*')),
+    )
+    const entries = fields.get(field)
+    if (bad.has('*') || typeof entries !== 'object' || entries === null) fields.delete(field)
+    else if (Array.isArray(entries))
+      fields.set(
+        field,
+        entries.filter((_, index) => !bad.has(String(index))),
+      )
+    else fields.set(field, Object.fromEntries(Object.entries(entries).filter(([key]) => !bad.has(key))))
+  }
+  const repaired = calendarSelectionSchema.safeParse(Object.fromEntries(fields))
+  return repaired.success ? repaired.data : calendarSelectionSchema.parse({})
 }
+
+/**
+ * New dates of known courses keep the subject the course already has. The student's choices and feeds name subjects,
+ * so they would no longer apply when a title is read differently than before.
+ */
+export function keepSubjects(
+  previous: readonly CalendarEvent[],
+  next: readonly CalendarEvent[],
+): CalendarEvent[] {
+  const known = new Map(previous.map((event) => [event.course, event.subject]))
+  return next.map((event) => ({ ...event, subject: known.get(event.course) || event.subject }))
+}
+
+/** Names one date: exports can give several dates of a series the same UID. */
+const dateKey = ({ uid, start }: Pick<CalendarEvent, 'uid' | 'start'>) => `${uid}|${start}`
 
 /**
  * What changed between two fetches about dates that are still ahead and that the student keeps. One change per
@@ -63,8 +97,21 @@ export function diffEvents(
   now: Date,
 ): CalendarChange[] {
   const detectedAt = now.toISOString()
+  const isIncluded = eventFilter(settings)
   const upcoming = (event: CalendarEvent) => new Date(event.end).getTime() > now.getTime()
-  const before = new Map(previous.map((event) => [event.uid, event]))
+  const before = new Map<string, CalendarEvent[]>()
+  for (const event of previous) before.set(event.uid, [...(before.get(event.uid) ?? []), event])
+  const kept = new Set(next.map(dateKey))
+  /** The date as it was: the one at the same time, or else one that is gone from its time and so was moved. */
+  const takeOld = (event: CalendarEvent) => {
+    const candidates = before.get(event.uid) ?? []
+    const same = candidates.findIndex((old) => old.start === event.start)
+    const index = same >= 0 ? same : candidates.findIndex((old) => !kept.has(dateKey(old)))
+    return index >= 0 ? candidates.splice(index, 1)[0] : undefined
+  }
+  // Whole days used to be stored without a length; giving them one moves nothing.
+  const gotLength = (old: CalendarEvent, event: CalendarEvent) =>
+    old.start === old.end && old.start === event.start && old.slot === event.slot
   const changes: CalendarChange[] = []
   const base = (event: CalendarEvent) => ({
     uid: event.uid,
@@ -76,9 +123,8 @@ export function diffEvents(
     detectedAt,
   })
   for (const event of next) {
-    const old = before.get(event.uid)
-    before.delete(event.uid)
-    if (!isEventIncluded(event, settings)) continue
+    const old = takeOld(event)
+    if (!isIncluded(event)) continue
     if (!old) {
       if (upcoming(event) && !event.cancelled) changes.push({ kind: 'added', ...base(event) })
       continue
@@ -87,14 +133,14 @@ export function diffEvents(
     if (!old.cancelled && event.cancelled) changes.push({ kind: 'cancelled', ...base(event) })
     else if (old.cancelled && !event.cancelled) changes.push({ kind: 'restored', ...base(event) })
     else if (event.cancelled) continue
-    else if (old.start !== event.start || old.end !== event.end) {
+    else if ((old.start !== event.start || old.end !== event.end) && !gotLength(old, event)) {
       changes.push({ kind: 'moved', ...base(event), previousStart: old.start, previousEnd: old.end })
     } else if (old.location !== event.location) {
       changes.push({ kind: 'room', ...base(event), previousLocation: old.location })
     }
   }
-  for (const old of before.values()) {
-    if (isEventIncluded(old, settings) && upcoming(old) && !old.cancelled) {
+  for (const old of [...before.values()].flat()) {
+    if (isIncluded(old) && upcoming(old) && !old.cancelled) {
       changes.push({ kind: 'removed', ...base(old) })
     }
   }
@@ -110,9 +156,9 @@ export function alertItems(
   settings: CalendarSettings,
   locale: 'de' | 'en',
 ): CalendarChangeItem[] {
-  const byUid = new Map(events.map((event) => [event.uid, event]))
+  const byDate = new Map(events.map((event) => [dateKey(event), event]))
   const title = (change: CalendarChange) => {
-    const event = byUid.get(change.uid)
+    const event = byDate.get(dateKey(change))
     // Removed dates are gone from the events; their course still names them.
     return event ? eventTitle({ ...event, cancelled: false }, settings, ALERT_LABELS[locale]) : change.course
   }
@@ -123,14 +169,17 @@ export function alertItems(
       const key = `${change.kind}|${change.course}`
       groups.set(key, [...(groups.get(key) ?? []), change])
     } else {
-      items.push({
+      const item = {
         kind: change.kind,
         title: title(change),
         start: change.start,
+        end: change.end,
         previousStart: change.previousStart,
+        previousEnd: change.previousEnd,
         location: change.location,
         previousLocation: change.previousLocation,
-      })
+      }
+      items.push(item)
     }
   }
   for (const group of groups.values()) {
@@ -150,15 +199,16 @@ type SourceRow = typeof calendarSource.$inferSelect
 /** A claimed source without its stored dates, which refreshSource reads under lock when it needs them. */
 export type ClaimedSource = Pick<
   SourceRow,
-  'id' | 'userId' | 'encryptedUrl' | 'failures' | 'lastFetchedAt' | 'lastSuccessAt'
+  'id' | 'userId' | 'encryptedUrl' | 'failures' | 'lastError' | 'lastSuccessAt'
 > & { hasEvents: boolean }
 
 export type RefreshOutcome = 'updated' | 'failed' | 'skipped'
 
 /**
- * Fetches one link, stores its dates and new subjects' colours, records the changes and mails them. The caller must have claimed the source (see
- * claimSource), so two runs never diff the same fetch twice. Failures keep the last good events: a calendar that
- * cannot be read must not empty the student's subscribed calendars.
+ * Fetches one link, stores its dates and new subjects' colours, records the changes and mails them. The caller must
+ * have claimed the source (see claimSource), so two runs never diff the same fetch twice. Failures keep the last good
+ * events: a calendar that cannot be read must not empty the student's subscribed calendars. The result is dropped
+ * when the student removed or replaced the link meanwhile; every write encrypts it anew, so its ciphertext tells.
  */
 export async function refreshSource(
   { db, mailer, config, fetcher }: CalendarDependencies,
@@ -167,22 +217,25 @@ export async function refreshSource(
 ): Promise<RefreshOutcome> {
   const url = decryptSourceUrl(config.authSecret, row.encryptedUrl)
   const result = url ? await fetchSourceCalendar(url, fetcher) : ({ ok: false, error: 'not_found' } as const)
-  const fail = async (error: NonNullable<SourceRow['lastError']>) => {
-    await db
+  const fail = async (error: NonNullable<SourceRow['lastError']>, failures = row.failures + 1) => {
+    const failed = await db
       .update(calendarSource)
       .set({
         status: 'error',
         lastError: error,
-        failures: row.failures + 1,
+        failures,
         lastFetchedAt: now,
         updatedAt: now,
       })
-      .where(eq(calendarSource.id, row.id))
-    return 'failed' as const
+      .where(and(eq(calendarSource.id, row.id), eq(calendarSource.encryptedUrl, row.encryptedUrl)))
+      .returning({ id: calendarSource.id })
+    return failed.length > 0 ? 'failed' : 'skipped'
   }
   if (!result.ok) return fail(result.error)
-  if (result.events.length === 0 && row.hasEvents && row.failures + 1 < EMPTY_CONFIRMATIONS) {
-    return fail('empty')
+  // Other failures in between say nothing about the dates, so only empty answers in a row count.
+  const empties = (row.lastError === 'empty' ? row.failures : 0) + 1
+  if (result.events.length === 0 && row.hasEvents && empties < EMPTY_CONFIRMATIONS) {
+    return fail('empty', empties)
   }
 
   // The link's dates and colours and the account's change list are written together. Both rows are locked, so two
@@ -190,14 +243,19 @@ export async function refreshSource(
   const stored = await db.transaction(async (tx) => {
     const [account] = await tx.select().from(calendar).where(eq(calendar.userId, row.userId)).for('update')
     const [current] = await tx
-      .select({ selection: calendarSource.selection, events: calendarSource.events })
+      .select({
+        encryptedUrl: calendarSource.encryptedUrl,
+        selection: calendarSource.selection,
+        events: calendarSource.events,
+      })
       .from(calendarSource)
       .where(eq(calendarSource.id, row.id))
       .for('update')
-    if (!account || !current) return null
+    if (!account || current?.encryptedUrl !== row.encryptedUrl) return null
+    const fetched = keepSubjects(current.events, result.events)
     // New subjects get colours; the student's choices for the link stay. Subjects are the student's grouping.
     const chosen = readSelection(current.selection)
-    const grouped = groupedEvents(result.events, chosen)
+    const grouped = groupedEvents(fetched, chosen)
     const selection = withSubjectColors(chosen, calendarSubjects(grouped))
     await tx
       .update(calendarSource)
@@ -207,7 +265,7 @@ export async function refreshSource(
         failures: 0,
         lastFetchedAt: now,
         lastSuccessAt: now,
-        events: result.events,
+        events: fetched,
         selection,
         updatedAt: now,
       })
@@ -228,7 +286,7 @@ export async function refreshSource(
     }
     return { events: grouped, settings, changes }
   })
-  if (!stored) return 'updated'
+  if (!stored) return 'skipped'
   const { events, settings, changes } = stored
 
   if (changes.length > 0 && settings.changeAlerts) {
@@ -254,7 +312,7 @@ export async function refreshSource(
         )
       } catch (error) {
         // The changes stay listed on the calendar page; the next alert covers only newer ones.
-        console.error('[calendar] change alert failed', error)
+        console.error('[calendar] change alert failed', loggableError(error))
       }
     }
   }
@@ -263,7 +321,7 @@ export async function refreshSource(
 
 /**
  * Marks a source as being fetched, unless it was fetched less than `minAgeMs` ago or another run claimed it
- * first. Returns the row as it was before, or null.
+ * first. One statement, so of two runs only one gets it. Returns null when there is nothing to fetch.
  */
 export async function claimSource(
   db: Database,
@@ -272,32 +330,27 @@ export async function claimSource(
   now: Date = new Date(),
 ): Promise<ClaimedSource | null> {
   const [row] = await db
-    .select({
-      id: calendarSource.id,
-      userId: calendarSource.userId,
-      encryptedUrl: calendarSource.encryptedUrl,
-      failures: calendarSource.failures,
-      lastFetchedAt: calendarSource.lastFetchedAt,
-      lastSuccessAt: calendarSource.lastSuccessAt,
-      hasEvents: sql<boolean>`jsonb_array_length(${calendarSource.events}) > 0`,
-    })
-    .from(calendarSource)
-    .where(eq(calendarSource.id, id))
-  if (!row) return null
-  if (row.lastFetchedAt && now.getTime() - row.lastFetchedAt.getTime() < minAgeMs) return null
-  const [claimed] = await db
     .update(calendarSource)
     .set({ lastFetchedAt: now })
     .where(
       and(
-        eq(calendarSource.id, row.id),
-        row.lastFetchedAt
-          ? eq(calendarSource.lastFetchedAt, row.lastFetchedAt)
-          : isNull(calendarSource.lastFetchedAt),
+        eq(calendarSource.id, id),
+        or(
+          isNull(calendarSource.lastFetchedAt),
+          lte(calendarSource.lastFetchedAt, new Date(now.getTime() - minAgeMs)),
+        ),
       ),
     )
-    .returning({ id: calendarSource.id })
-  return claimed ? row : null
+    .returning({
+      id: calendarSource.id,
+      userId: calendarSource.userId,
+      encryptedUrl: calendarSource.encryptedUrl,
+      failures: calendarSource.failures,
+      lastError: calendarSource.lastError,
+      lastSuccessAt: calendarSource.lastSuccessAt,
+      hasEvents: sql<boolean>`jsonb_array_length(${calendarSource.events}) > 0`,
+    })
+  return row ?? null
 }
 
 /** How long to wait after a fetch: the refresh interval, stretched after failures up to six times. */
@@ -308,12 +361,13 @@ export interface CalendarRun {
   failed: number
 }
 
-/** Fetches every source that is due, oldest first. */
+/** Fetches every source that is due, oldest first. As the most regular job it also clears old chat counters. */
 export async function runCalendarSync(
   dependencies: CalendarDependencies,
   now: Date = new Date(),
 ): Promise<CalendarRun> {
   const { db, config } = dependencies
+  await purgeChatUsage(db, now)
   const refreshMs = config.calendar.refreshMinutes * 60_000
   // Same wait as waitAfter, so links in failure backoff are not picked and cannot crowd out due ones.
   const dueBefore = sql`${now.toISOString()}::timestamptz - interval '1 millisecond' * (${refreshMs}::bigint * least(1 + ${calendarSource.failures}, 6))`
@@ -322,18 +376,35 @@ export async function runCalendarSync(
     const due = await db
       .select({ id: calendarSource.id, failures: calendarSource.failures })
       .from(calendarSource)
-      .where(or(isNull(calendarSource.lastFetchedAt), lt(calendarSource.lastFetchedAt, dueBefore)))
+      .where(
+        or(
+          isNull(calendarSource.lastFetchedAt),
+          and(
+            // No link is due earlier than this; unlike the exact condition it can use the index.
+            lt(calendarSource.lastFetchedAt, new Date(now.getTime() - refreshMs)),
+            lt(calendarSource.lastFetchedAt, dueBefore),
+          ),
+        ),
+      )
       .orderBy(sql`${calendarSource.lastFetchedAt} asc nulls first`, asc(calendarSource.id))
       .limit(BATCH_SIZE)
     if (due.length === 0) break
     const queue = [...due]
     const worker = async () => {
       for (let candidate = queue.shift(); candidate; candidate = queue.shift()) {
-        const row = await claimSource(db, candidate.id, waitAfter(candidate.failures, refreshMs), now)
-        if (!row) continue
-        const outcome = await refreshSource(dependencies, row, now)
-        if (outcome === 'updated') run.updated++
-        else if (outcome === 'failed') run.failed++
+        try {
+          const row = await claimSource(db, candidate.id, waitAfter(candidate.failures, refreshMs), now)
+          if (!row) continue
+          const outcome = await refreshSource(dependencies, row, now)
+          if (outcome === 'updated') run.updated++
+          else if (outcome === 'failed') run.failed++
+        } catch (error) {
+          // One broken link must not keep the others from syncing. Database errors quote the student's dates in
+          // their message, so only the kind of error is logged.
+          run.failed++
+          const cause = error instanceof Error ? (error.cause as { code?: string } | undefined) : undefined
+          console.error(`[calendar] refresh failed: ${cause?.code ?? (error as Error)?.name}`)
+        }
       }
     }
     await Promise.all(Array.from({ length: CONCURRENCY }, worker))
@@ -342,26 +413,30 @@ export async function runCalendarSync(
   return run
 }
 
-/** Checks for due calendars every few minutes. Returns a function that stops it. */
-export function startCalendarScheduler(dependencies: CalendarDependencies, tickMs = 5 * 60_000): () => void {
-  let running = false
-  const tick = async () => {
-    if (running) return
-    running = true
+/** Checks for due calendars every few minutes. Returns a function that stops it and waits for a run in progress. */
+export function startCalendarScheduler(
+  dependencies: CalendarDependencies,
+  tickMs = 5 * 60_000,
+): () => Promise<void> {
+  let running: Promise<void> | undefined
+  const run = async () => {
     try {
-      const run = await runCalendarSync(dependencies)
-      if (run.updated > 0 || run.failed > 0)
-        console.info(`[calendar] ${run.updated} updated, ${run.failed} failed`)
+      const { updated, failed } = await runCalendarSync(dependencies)
+      if (updated > 0 || failed > 0) console.info(`[calendar] ${updated} updated, ${failed} failed`)
     } catch (error) {
-      console.error('[calendar] run failed', error)
-    } finally {
-      running = false
+      console.error('[calendar] run failed', loggableError(error))
     }
+  }
+  const tick = () => {
+    running ??= run().finally(() => {
+      running = undefined
+    })
   }
   const first = setTimeout(tick, 15_000)
   const timer = setInterval(tick, tickMs)
-  return () => {
+  return async () => {
     clearTimeout(first)
     clearInterval(timer)
+    await running
   }
 }

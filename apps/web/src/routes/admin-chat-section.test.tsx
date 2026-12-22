@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n/index.ts'
@@ -100,5 +100,45 @@ describe('study assistant settings', () => {
     expect(saved).toEqual([
       { enabled: true, dailyLimit: 20, model: 'google/gemma-4-31b-it:free', acceptPaid: false },
     ])
+  })
+
+  it('does not send an invalid daily limit with a confirmed paid model', async () => {
+    const saved = mockApi()
+    const user = userEvent.setup()
+    render(<ChatSettingsSection onChanged={vi.fn()} />)
+
+    await user.type(await screen.findByLabelText('Modell (OpenRouter-ID)'), 'openai/gpt-5')
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    const confirm = await screen.findByRole('button', { name: 'Trotzdem verwenden' })
+    const limit = screen.getByRole('spinbutton')
+    await user.clear(limit)
+    await user.click(confirm)
+    expect(saved).toEqual([])
+
+    await user.type(limit, '30')
+    await user.click(confirm)
+    await waitFor(() => expect(saved).toHaveLength(1))
+  })
+
+  it('keeps the model as it was sent until the answer arrives', async () => {
+    mockApi()
+    const user = userEvent.setup()
+    render(<ChatSettingsSection onChanged={vi.fn()} />)
+    const input = await screen.findByLabelText('Modell (OpenRouter-ID)')
+    await user.type(input, 'nobody/model')
+
+    let answer = (_response: Response) => {}
+    vi.mocked(globalThis.fetch).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve
+      }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Speichern' }))
+    await user.type(input, '-2')
+    expect(input).toHaveValue('nobody/model')
+    answer(respond({ error: 'unknown_model' }, 400))
+    await screen.findByRole('status')
+    await user.type(input, '-2')
+    expect(input).toHaveValue('nobody/model-2')
   })
 })

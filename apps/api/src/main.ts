@@ -22,9 +22,12 @@ await database.migrate()
 const mailer = config.smtpUrl ? createSmtpMailer(config.smtpUrl, config.mailFrom) : createConsoleMailer()
 const auth = createAuth({ config, db: database.db, mailer })
 
-if (config.superadmin) {
-  const outcome = await ensureSuperadmin(database.db, auth, config.superadmin)
-  if (outcome !== 'exists') console.info(`[api] superadmin ${config.superadmin.email} ${outcome}`)
+const superadmin = await ensureSuperadmin(database.db, auth, config.superadmin)
+if (superadmin === 'missing' && config.env === 'production') {
+  throw new Error('No superadmin yet: set SUPERADMIN_EMAIL and SUPERADMIN_PASSWORD for the first start')
+}
+if (superadmin === 'created' || superadmin === 'promoted') {
+  console.info(`[api] superadmin ${config.superadmin?.email} ${superadmin}`)
 }
 const llm = config.chat
   ? createOpenRouterClient({
@@ -62,15 +65,39 @@ const app = createApp({
     : undefined,
 })
 
+const stopJobs: (() => void | Promise<void>)[] = []
 if (config.reminderIntervalMinutes > 0 && config.env !== 'test') {
-  startReminderScheduler({ db: database.db, mailer, config }, config.reminderIntervalMinutes * 60_000)
+  stopJobs.push(
+    startReminderScheduler({ db: database.db, mailer, config }, config.reminderIntervalMinutes * 60_000),
+  )
 }
 if (config.calendar.refreshMinutes > 0 && config.env !== 'test') {
-  startCalendarScheduler({ db: database.db, mailer, config })
+  stopJobs.push(startCalendarScheduler({ db: database.db, mailer, config }))
 }
 
+const server = Bun.serve({
+  port: config.port,
+  hostname: config.host,
+  fetch: app.fetch,
+  // Longer than the slowest answer, a chat question (100 s) behind the proxy's 120 s; Bun's default is 10 s.
+  idleTimeout: 130,
+})
 console.info(
-  `[api] listening on http://localhost:${config.port} (${config.env}, public URL ${config.publicUrl})`,
+  `[api] listening on http://${config.host ?? 'localhost'}:${server.port} (${config.env}, public URL ${config.publicUrl})`,
 )
 
-export default { port: config.port, fetch: app.fetch }
+/** Docker kills the container `stop_timeout` (config/deploy.yml, 35 s) after asking it to stop. */
+const DRAIN_MS = 25_000
+let stopping = false
+
+async function shutdown() {
+  if (stopping) process.exit(1)
+  stopping = true
+  console.info('[api] stopping')
+  const drained = Promise.all([server.stop(), ...stopJobs.map((stop) => stop())])
+  await Promise.race([drained, Bun.sleep(DRAIN_MS)])
+  await database.close()
+  process.exit(0)
+}
+process.on('SIGTERM', shutdown)
+process.on('SIGINT', shutdown)

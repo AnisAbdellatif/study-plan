@@ -36,7 +36,7 @@ export const print = {
   plannedShort: 'Planned',
   target: 'Required',
   semesterPlan: 'Semester plan',
-  semester: 'Semester {{number}}',
+  semester: 'Subject semester {{number}}',
   columns: {
     code: 'Module number',
     module: 'Module',

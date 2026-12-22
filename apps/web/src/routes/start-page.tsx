@@ -24,12 +24,13 @@ import { PromptPanel } from '../components/programme-extraction/prompt-panel.tsx
 import { hintClass, Section } from '../components/programme-extraction/section.tsx'
 import { StartTermFields } from '../components/start-term-fields.tsx'
 import { Button } from '../components/ui/button.tsx'
-import { ConfirmDialog } from '../components/ui/dialog.tsx'
 import { createExamplePlan } from '../demo.ts'
 import { cn } from '../lib/cn.ts'
 import { newId } from '../lib/format.ts'
-import { useGuestState, useGuestStore } from '../store/guest-store.ts'
+import { useGuestState } from '../store/guest-store.ts'
+import { LoadErrorNotice, OpenFailed, type ReplaceKind, ReplacePlanDialog } from './start-load-error.tsx'
 import { isStartMethod, START_METHODS, type StartMethod } from './start-methods.ts'
+import { useOpenPlan } from './start-open-plan.ts'
 
 export const DRAFT_KEY = 'study-plan:custom-preset-draft'
 
@@ -56,11 +57,15 @@ function CreatePlanForm({
   startTerm,
   onStartTermChange,
   onSubmit,
+  opening,
+  failed,
 }: {
   preset: Preset
   startTerm: Term
   onStartTermChange: (term: Term) => void
   onSubmit: () => void
+  opening: boolean
+  failed: boolean
 }) {
   const { t } = useTranslation('customPreset')
   const submit = (event: FormEvent) => {
@@ -74,9 +79,10 @@ function CreatePlanForm({
         onChange={onStartTermChange}
         standardSemesters={preset.standardSemesters}
       />
-      <Button type="submit" variant="primary" className="w-full">
+      <Button type="submit" variant="primary" className="w-full" loading={opening}>
         {t('create.submit')}
       </Button>
+      {failed ? <OpenFailed /> : null}
     </form>
   )
 }
@@ -120,7 +126,6 @@ function LlmProgress({ done }: { done: Record<LlmStep, boolean> }) {
 
 export function StartPage() {
   const { t } = useTranslation(['start', 'customPreset', 'common'])
-  const store = useGuestStore()
   const { plan, loadError } = useGuestState()
   const { user, sessionPending } = useAccountSync()
   const navigate = useNavigate()
@@ -134,7 +139,11 @@ export function StartPage() {
   const [chosenPreset, setChosenPreset] = useState<Preset | null>(null)
   const [fileResult, setFileResult] = useState<CustomPresetResult | null>(null)
   const [startTerm, setStartTerm] = useState<Term>(() => termAt(new Date()))
+  const { isLinked, openPlan } = useOpenPlan()
   const [pending, setPending] = useState<Pending | null>(null)
+  const [replaceKind, setReplaceKind] = useState<ReplaceKind>('replace')
+  const [opening, setOpening] = useState<Pending | null>(null)
+  const [failed, setFailed] = useState<Pending | null>(null)
 
   // A started language model draft reopens its tab; otherwise the templates come first.
   const method: StartMethod = search.method ?? (draft.promptFor ? 'llm' : 'template')
@@ -142,35 +151,33 @@ export function StartPage() {
     if (isStartMethod(value)) void navigate({ to: '/start', search: { method: value }, replace: true })
   }
 
-  const open = (next: Plan) => {
-    store.replacePlan(next)
-    // Best effort: ask the browser not to evict guest data under storage pressure.
-    void navigator.storage?.persist?.().catch(() => false)
-    void navigate({ to: '/' })
+  const newPlan = (action: Pending): Plan | null => {
+    const now = new Date()
+    if (action === 'example') return createExamplePlan(newId(), now)
+    const programme = action === 'file' ? fileResult : result
+    const preset = action === 'preset' ? chosenPreset : programme?.success ? programme.preset : null
+    return preset && createPlanFromPreset(preset, { id: newId(), startTerm, now })
   }
 
-  const run = (action: Pending) => {
-    const now = new Date()
-    if (action === 'example') {
-      open(createExamplePlan(newId(), now))
-      return
-    }
-    if (action === 'preset') {
-      if (chosenPreset) open(createPlanFromPreset(chosenPreset, { id: newId(), startTerm, now }))
-      return
-    }
-    if (action === 'file') {
-      if (fileResult?.success) open(createPlanFromPreset(fileResult.preset, { id: newId(), startTerm, now }))
-      return
-    }
-    if (!result?.success) return
-    extraction.finish()
-    open(createPlanFromPreset(result.preset, { id: newId(), startTerm, now }))
+  const run = async (action: Pending, saveFirst = false) => {
+    const next = newPlan(action)
+    if (!next) return
+    setFailed(null)
+    setOpening(action)
+    const opened = await openPlan(next, saveFirst)
+    setOpening(null)
+    if (!opened) setFailed(action)
+    else if (action === 'programme') extraction.finish()
   }
 
   const request = (action: Pending) => {
-    if (plan) setPending(action)
-    else run(action)
+    const kind = isLinked() ? 'replaceLinked' : plan ? 'replace' : loadError ? 'replaceUnreadable' : null
+    if (!kind) {
+      void run(action)
+      return
+    }
+    setReplaceKind(kind)
+    setPending(action)
   }
 
   return (
@@ -216,17 +223,7 @@ export function StartPage() {
         ) : null}
       </header>
 
-      {loadError ? (
-        <div
-          role="alert"
-          className="mt-6 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-900 ring-1 ring-red-200 dark:bg-red-950/50 dark:text-red-100 dark:ring-red-900"
-        >
-          {t('loadError')}
-          <button type="button" className="ml-2 underline" onClick={() => store.dismissLoadError()}>
-            {t('dismiss')}
-          </button>
-        </div>
-      ) : null}
+      <LoadErrorNotice />
 
       {/* One way at a time. The tab is in the URL, so reloading or going back keeps it. */}
       <Tabs.Root value={method} onValueChange={selectMethod} className="mt-8">
@@ -245,7 +242,8 @@ export function StartPage() {
           })}
         </Tabs.List>
 
-        <Tabs.Panel value="template" className={panelClass}>
+        {/* These two keep what was searched and chosen in them, so they stay while another tab is open. */}
+        <Tabs.Panel value="template" keepMounted className={panelClass}>
           <PresetPicker preset={chosenPreset} onPresetChange={setChosenPreset}>
             {chosenPreset ? (
               <CreatePlanForm
@@ -253,12 +251,14 @@ export function StartPage() {
                 startTerm={startTerm}
                 onStartTermChange={setStartTerm}
                 onSubmit={() => request('preset')}
+                opening={opening === 'preset'}
+                failed={failed === 'preset'}
               />
             ) : null}
           </PresetPicker>
         </Tabs.Panel>
 
-        <Tabs.Panel value="file" className={panelClass}>
+        <Tabs.Panel value="file" keepMounted className={panelClass}>
           <ProgrammeFileImport result={fileResult} onResult={setFileResult}>
             {fileResult?.success ? (
               <CreatePlanForm
@@ -266,6 +266,8 @@ export function StartPage() {
                 startTerm={startTerm}
                 onStartTermChange={setStartTerm}
                 onSubmit={() => request('file')}
+                opening={opening === 'file'}
+                failed={failed === 'file'}
               />
             ) : null}
           </ProgrammeFileImport>
@@ -293,7 +295,13 @@ export function StartPage() {
                 onCheck={extraction.check}
                 result={result}
               >
-                {result?.success ? <PresetPreview preset={result.preset} warnings={result.warnings} /> : null}
+                {result?.success ? (
+                  <PresetPreview
+                    preset={result.preset}
+                    warnings={result.warnings}
+                    notInAverage={result.notInAverage}
+                  />
+                ) : null}
               </AnswerPanel>
             </>
           ) : null}
@@ -305,6 +313,8 @@ export function StartPage() {
                 startTerm={startTerm}
                 onStartTermChange={setStartTerm}
                 onSubmit={() => request('programme')}
+                opening={opening === 'programme'}
+                failed={failed === 'programme'}
               />
             </Section>
           ) : null}
@@ -322,9 +332,14 @@ export function StartPage() {
               {t('other.exampleTitle')}
             </p>
             <p className={hintClass}>{t('exampleNote')}</p>
-            <Button className="mt-auto w-fit" onClick={() => request('example')}>
+            <Button
+              className="mt-auto w-fit"
+              loading={opening === 'example'}
+              onClick={() => request('example')}
+            >
               {t('tryExample')}
             </Button>
+            {failed === 'example' ? <OpenFailed /> : null}
           </div>
           <div className={optionCardClass}>
             <p className="flex items-center gap-2 font-medium">
@@ -337,17 +352,14 @@ export function StartPage() {
         </div>
       </section>
 
-      <ConfirmDialog
+      <ReplacePlanDialog
+        kind={replaceKind}
         open={pending !== null}
         onOpenChange={(next) => {
           if (!next) setPending(null)
         }}
-        title={t('replace.title')}
-        description={t('replace.description')}
-        confirmLabel={t('replace.confirm')}
-        destructive
         onConfirm={() => {
-          if (pending) run(pending)
+          if (pending) void run(pending, replaceKind === 'replaceLinked')
         }}
       />
     </main>

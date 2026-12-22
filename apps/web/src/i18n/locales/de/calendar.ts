@@ -21,7 +21,7 @@ export const calendar = {
     name: 'Name (optional)',
     namePlaceholder: 'z. B. Hauptfach, Zweitfach',
     privacy:
-      'Die Adresse enthält einen persönlichen Schlüssel. Wir speichern ihn verschlüsselt, zeigen ihn nie wieder an und rufen damit nur deinen Stundenplan ab. Mehr in der <privacy>Datenschutzerklärung</privacy>.',
+      'Die Adresse enthält einen persönlichen Schlüssel. Wir speichern ihn verschlüsselt, rufen damit nur deinen Stundenplan ab und zeigen ihn auf der Website nicht mehr an. Er steht aber in der Datei, wenn du deine Daten herunterlädst. Mehr in der <privacy>Datenschutzerklärung</privacy>.',
     errors: {
       invalid_url:
         'Das ist keine Stud.IP-Kalenderadresse. Sie muss mit https://{{host}}/dispatch.php/ical/index/ beginnen.',
@@ -36,7 +36,7 @@ export const calendar = {
     unreachable: 'Stud.IP war nicht erreichbar.',
     timeout: 'Stud.IP hat zu lange nicht geantwortet.',
     rejected: 'Stud.IP hat die Anfrage umgeleitet oder abgelehnt.',
-    not_found: 'Die Adresse gilt nicht mehr. Erzeuge in Stud.IP einen neuen und füge ihn hier ein.',
+    not_found: 'Die Adresse gilt nicht mehr. Erzeuge in Stud.IP eine neue und füge sie hier ein.',
     too_large: 'Der Kalender ist zu groß.',
     not_a_calendar: 'Unter der Adresse liegt kein Kalender.',
     empty:
@@ -57,14 +57,17 @@ export const calendar = {
     refresh: 'Jetzt abgleichen',
     tooSoon: 'Gerade erst abgeglichen. Versuch es in einer Minute noch einmal.',
     changeLink: 'Ändern',
+    changeLinkFor: '„{{name}}“ ändern',
     cancelChange: 'Abbrechen',
     remove: 'Entfernen',
-    removeTitle: 'Stud.IP-Verbindung entfernen?',
+    removeFor: '„{{name}}“ entfernen',
+    removeTitle: 'Stud.IP-Verbindung „{{name}}“ entfernen?',
     removeBody:
-      'Die Verbindung und ihre Termine werden gelöscht. Deine Kalender zeigen dann nur noch die Termine der anderen Verbindungen.',
+      'Die Verbindung, ihre Termine und deine Auswahl dafür werden gelöscht, ebenso die Kalender, die nur diese Verbindung zeigen. Ihre Abo-Adressen funktionieren dann nicht mehr. Kalender mit mehreren Verbindungen bleiben und zeigen nur noch die Termine der anderen.',
     removeLastBody:
       'Das ist deine letzte Stud.IP-Verbindung. Sie, alle Termine, deine Auswahl und alle Abo-Adressen werden gelöscht. Abonnierte Kalender bekommen danach keine Termine mehr.',
     removeConfirm: 'Entfernen',
+    removed: '„{{name}}“ ist entfernt.',
   },
   feeds: {
     title: 'Deine Kalender',
@@ -92,6 +95,7 @@ export const calendar = {
     deleteTitle: '„{{name}}“ löschen?',
     deleteBody: 'Wer diesen Kalender abonniert hat, bekommt keine Termine mehr.',
     deleteConfirm: 'Löschen',
+    deleted: '„{{name}}“ ist gelöscht.',
     add: 'Kalender hinzufügen',
     perSubject: 'Einen Kalender pro Fach',
     mixAll: 'Alle Verbindungen in einem Kalender',
@@ -120,7 +124,7 @@ export const calendar = {
     title: 'Fächer und Termine',
     intro: 'Hake ab, was in deine Kalender soll. Neue Veranstaltungen aus Stud.IP sind zuerst dabei.',
     introLinks:
-      'Jede Verbindung hat ihre eigene Auswahl, eigene Kurznamen und Farben. Wähle oben eine Verbindung und hake ab, was in seine Kalender soll.',
+      'Jede Verbindung hat ihre eigene Auswahl, eigene Kurznamen und Farben. Wähle oben eine Verbindung und hake ab, was in ihre Kalender soll.',
     linkTabs: 'Stud.IP-Verbindungen',
     kept: '{{kept}} von {{total}} Fächern ausgewählt',
     saving: 'Wird gespeichert…',
@@ -137,6 +141,7 @@ export const calendar = {
     merge: 'Zusammenführen',
     mergeTitle: '„{{subject}}“ mit einem anderen Fach zusammenführen',
     mergeHint: 'Alle Veranstaltungen dieses Fachs kommen in das Fach, das du wählst.',
+    moved: 'Jetzt im Fach „{{subject}}“.',
     movedFrom: 'In Stud.IP: {{subject}}',
     target: 'Fach',
     fromStudip: '(wie in Stud.IP)',

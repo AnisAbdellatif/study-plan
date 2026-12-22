@@ -7,6 +7,7 @@ import {
   presetAreaChoiceSchema,
   presetAreaSchema,
   presetModuleSchema,
+  withUniqueIds,
 } from '../schema/preset.ts'
 import { creditValueSchema, type GradeRules, gradeRulesSchema, gradeValueSchema } from '../schema/rules.ts'
 import { type AreaChoiceState, heldBackModuleCodes } from './area-choices.ts'
@@ -43,7 +44,7 @@ export const planModuleSchema = presetModuleSchema.extend({
   examDate: z.iso.date().optional(),
   /** Added by the student, not part of the programme data. Kept through resets and programme updates. */
   custom: z.literal(true).optional(),
-  /** Set when a preset update removed the module but it stays in the plan because it has a result. */
+  /** Set when a preset update removed the module but it stays because of what the student entered, e.g. a result. */
   retired: z.literal(true).optional(),
   /**
    * The student takes this module only to learn it. It counts nowhere: not toward earned or planned credits,
@@ -123,21 +124,40 @@ export const presetInfoSchema = z.object({
 })
 export type PresetInfo = z.infer<typeof presetInfoSchema>
 
+/**
+ * The most semesters a plan can grow to. `planSchema` accepts more, because plans were saved before the limit was
+ * enforced.
+ */
+export const MAX_SEMESTERS = 20
+
+const MAX_NAME_LENGTH = 120
+
+/** Cuts by characters, so an emoji is never split into halves that a database rejects. */
+function fitPlanName(name: string): string {
+  const characters = [...name]
+  if (characters.length <= MAX_NAME_LENGTH) return name
+  return `${characters
+    .slice(0, MAX_NAME_LENGTH - 1)
+    .join('')
+    .trimEnd()}…`
+}
+
 export const planSchema = z
   .object({
     id: z.string().min(1),
-    name: z.string().min(1).max(120),
+    // Long programme names produced longer plan names, so they are cut instead of rejected.
+    name: z.string().min(1).overwrite(fitPlanName),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
     preset: presetInfoSchema,
     rules: gradeRulesSchema,
-    areas: z.array(presetAreaSchema),
+    areas: z.array(presetAreaSchema).transform(withUniqueIds),
     /** Groups of areas the student picks one of, e.g. the Nebenfach. Missing when the programme has none. */
-    areaChoices: z.array(presetAreaChoiceSchema).optional(),
+    areaChoices: z.array(presetAreaChoiceSchema).transform(withUniqueIds).optional(),
     /** Area choice id → id of the area the student picked. */
     chosenAreas: z.record(z.string(), z.string()).optional(),
     startTerm: termSchema,
-    semesters: z.array(planSemesterSchema).min(1).max(20),
+    semesters: z.array(planSemesterSchema).min(1),
     /** Module codes that are not placed in any semester yet ("Nicht eingeplant"). */
     backlog: z.array(z.string()),
     modules: z.array(planModuleSchema),
@@ -181,9 +201,9 @@ export const planSchema = z
         }
       }
     }
+    const areasOfChoice = new Map(plan.areaChoices?.map((choice) => [choice.id, choice.areaIds]))
     for (const [choiceId, areaId] of Object.entries(plan.chosenAreas ?? {})) {
-      const choice = plan.areaChoices?.find((item) => item.id === choiceId)
-      if (!choice?.areaIds.includes(areaId)) {
+      if (!areasOfChoice.get(choiceId)?.includes(areaId)) {
         ctx.addIssue({
           code: 'custom',
           path: ['chosenAreas'],
@@ -225,6 +245,7 @@ export const planSchema = z
       placeholderIds.add(placeholder.id)
     }
 
+    const backlog = new Set(plan.backlog)
     const placed = new Map<string, number>()
     for (const code of [...plan.semesters.flatMap((s) => s.moduleCodes), ...plan.backlog]) {
       placed.set(code, (placed.get(code) ?? 0) + 1)
@@ -240,11 +261,7 @@ export const planSchema = z
       }
     }
     for (const id of placeholderIds) {
-      const inSemesters = plan.semesters.reduce(
-        (count, semester) => count + semester.moduleCodes.filter((code) => code === id).length,
-        0,
-      )
-      if (inSemesters !== 1 || plan.backlog.includes(id)) {
+      if (placed.get(id) !== 1 || backlog.has(id)) {
         ctx.addIssue({
           code: 'custom',
           path: ['semesters'],
@@ -289,13 +306,15 @@ export function presetInfoFrom(preset: Preset): PresetInfo {
 /**
  * Modules the student chooses from: within an area that has a credit maximum, the modules recommended for the
  * same semester add up to more than the maximum (e.g. 14 Proseminare of 5 LP each in a 10 LP area). Modules
- * that fit, like a compulsory module of the same area in another semester, are not choices.
+ * that fit, like a compulsory module of the same area in another semester, are not choices. An area that names its
+ * options with `elective` leaves nothing to infer: its other modules are compulsory.
  */
 function inferredChoices(modules: readonly PresetModule[], areas: readonly PresetArea[]): Set<string> {
   const byCode = new Map(modules.map((module) => [module.code, module]))
   const choices = new Set<string>()
   for (const area of areas) {
     if (area.maxCredits === undefined) continue
+    if (area.moduleCodes.some((code) => byCode.get(code)?.elective)) continue
     const groups = new Map<number, { codes: string[]; halves: number }>()
     for (const code of area.moduleCodes) {
       const module = byCode.get(code)
@@ -363,7 +382,13 @@ export function resetPlan(plan: Plan, options: ResetPlanOptions = {}): Plan {
         .map(({ examDate: _examDate, ...module }) => ({ ...module, attempts: [] }))
     : plan.modules
   // The student's picks, e.g. the Nebenfach, are decisions like the target grade and stay.
-  const { semesters, backlog } = defaultPlacement(modules, plan.areas, plan.preset.standardSemesters, plan)
+  const { semesters, backlog } = defaultPlacement(
+    modules,
+    plan.areas,
+    // Presets have at most 14, but an edited plan file can hold any number.
+    Math.min(plan.preset.standardSemesters, MAX_SEMESTERS),
+    plan,
+  )
   return {
     ...withoutTarget,
     ...(options.clearResults || targetGrade === undefined ? {} : { targetGrade }),
@@ -378,10 +403,23 @@ export const customModulesCanCount = (plan: Pick<Plan, 'rules'>): boolean =>
   plan.rules.aggregation.weightMode === 'credits'
 
 /**
- * The plan's grade rules with the student's own graded modules added to the top level, weighted by credits.
- * Special rules of the programme (best-of, Streichregeln, truncated groups) do not apply to them.
+ * The plan's grade rules, extended by what the plan holds beyond them. The student's own graded modules join the top
+ * level, weighted by credits; special rules of the programme (best-of, Streichregeln, truncated groups) do not apply
+ * to them. Grades the rules don't list, e.g. from an edited file, count by their value.
  */
 export function planGradeRules(plan: Pick<Plan, 'rules' | 'modules'>): GradeRules {
+  return withRecordedGrades(withCustomModules(plan), plan.modules)
+}
+
+function withRecordedGrades(rules: GradeRules, modules: Plan['modules']): GradeRules {
+  const recorded = modules.flatMap((module) => module.attempts.flatMap((attempt) => attempt.grade ?? []))
+  const allowedValues = new Set([...rules.allowedValues, ...recorded])
+  return allowedValues.size === rules.allowedValues.length
+    ? rules
+    : { ...rules, allowedValues: [...allowedValues] }
+}
+
+function withCustomModules(plan: Pick<Plan, 'rules' | 'modules'>): GradeRules {
   if (!customModulesCanCount(plan)) return plan.rules
   const extra = plan.modules.filter(
     (module) =>
@@ -422,7 +460,7 @@ export function createPlanFromPreset(preset: Preset, options: CreatePlanOptions)
   const timestamp = options.now.toISOString()
   return {
     id: options.id,
-    name: options.name ?? `${preset.programme.name} ${DEGREE_LABEL[preset.programme.degree]}`,
+    name: fitPlanName(options.name ?? `${preset.programme.name} ${DEGREE_LABEL[preset.programme.degree]}`),
     createdAt: timestamp,
     updatedAt: timestamp,
     preset: presetInfoFrom(preset),

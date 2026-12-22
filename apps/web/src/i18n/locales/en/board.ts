@@ -19,7 +19,6 @@ export const board = {
     restoreDefaultDone: 'Plan reset to its default, grades kept',
     restoreDefaultDoneCleared: 'Plan reset to its default, grades removed',
     deletePlan: 'Delete plan…',
-    deleteTitle: 'Delete this plan?',
     deleteDescription:
       'Your plan and all grades you entered will be removed from this browser. Export it first if you want to keep it.',
     deleteDescriptionAccount:
@@ -77,6 +76,10 @@ export const board = {
     deleteDescription:
       'The plan and all grades entered in it are deleted from your account for good. The open plan stays as it is.',
     deleteError: "The plan couldn't be deleted. Please try again.",
+    switchError:
+      "The plan couldn't be opened, so the current one stays open. Check your internet connection and try again.",
+    newError:
+      "Your latest changes couldn't be saved to your account, so this plan stays open. Check your internet connection and try again.",
   },
   assistant: {
     title: 'Study assistant',
@@ -96,7 +99,7 @@ export const board = {
     unavailable: 'The study assistant is not available right now.',
     consentTitle: 'Before you start',
     consentText:
-      'Your questions and the programme data of your plan (modules, module catalogue descriptions, examination rules) go to a language model through OpenRouter. OpenRouter is based in the USA, and the model’s provider may also be outside the EU, where data protection may not match the EU’s. Your grades, results, exam dates, target average and account details are never sent. Please don’t put personal information in your questions.',
+      'Your questions and the programme data of your plan (modules, module handbook descriptions, examination rules) go to a language model through OpenRouter. OpenRouter is based in the USA, and the model’s provider may also be outside the EU, where data protection may not match the EU’s. Your grades, results, exam dates, target average and account details are never sent. Please don’t put personal information in your questions.',
     privacyLink: 'More in the privacy policy',
     consentAccept: 'Got it, use the assistant',
     inputLabel: 'Your question',
@@ -115,10 +118,22 @@ export const board = {
     modules: 'Modules mentioned',
     you: 'You',
     assistantName: 'Assistant',
+    scrollArea: 'Wide content, scrolls sideways',
     disclaimer:
       'Answers are not binding and may contain mistakes. The examination regulations and module handbook are authoritative.',
   },
   storage: {
+    accountLoadFailed: "Your plan couldn't be loaded from your account just now.",
+    goneFromAccount:
+      'This plan was deleted from your account, for example on another device. It is now only in this browser. You can save it to your account again or export it as a file.',
+    unreadable:
+      "An older plan is still stored here that can't be read and couldn't be backed up. While it stays here, your current plan isn't saved in the browser. Download it, then discard it.",
+    downloadUnreadable: 'Download unreadable plan',
+    discardUnreadable: 'Discard…',
+    discardTitle: 'Discard the unreadable plan?',
+    discardText:
+      'This is the only copy of that plan. It is deleted for good, and your current plan is saved.',
+    discardConfirm: 'Discard for good',
     limitReached:
       'This plan is only in this browser, and your account has no room for another plan. Delete a plan on the account page or export this one as a file.',
     accountReminder:
@@ -160,7 +175,7 @@ export const board = {
   overview: {
     title: '{{degree}} {{programme}}',
     subtitle: '{{university}} · {{poVersion}} · starting {{term}}',
-    semester: 'Semester {{number}}',
+    semester: 'Subject semester {{number}}',
     placeholder: 'Elective module',
     credits: '{{credits}} {{label}}',
     legend: 'Areas',
@@ -195,6 +210,9 @@ export const board = {
     details: 'Module details',
     enterGrade: 'Enter grade…',
     enterResult: 'Enter result…',
+    reorder: 'In this semester',
+    moveUp: 'Move up',
+    moveDown: 'Move down',
     moveTo: 'Move to',
     custom: 'Custom module',
     edit: 'Edit…',
@@ -335,6 +353,7 @@ export const board = {
     internship: 'Internship outside the university',
     alternatives: 'Alternative to',
     requiredFor: 'Required for',
+    optionFor: 'One of several options for',
     recognition: 'Recognition',
     responsible: 'Module coordinator',
     lecturers: 'Lecturers',
@@ -347,7 +366,7 @@ export const board = {
     durationValue_one: '{{count}} semester',
     durationValue_other: '{{count}} semesters',
     sws: 'Weekly contact hours',
-    swsValue: '{{sws}} SWS',
+    swsValue: '{{sws}} h/week',
     courses: 'Courses',
     workload: 'Workload',
     totalHours: 'Total: {{hours}} h',
@@ -374,8 +393,8 @@ export const board = {
     website: 'Website',
     remarks: 'Remarks',
     catalogHint:
-      "This information comes from the module catalogue and is shown in the catalogue's language. The official catalogue of your university is authoritative.",
-    noDetails: 'No module catalogue information is stored for this module.',
+      "This information comes from the module handbook and is shown in the handbook's language. The official handbook of your university is authoritative.",
+    noDetails: 'No module handbook information is stored for this module.',
   },
   summary: {
     overview: 'Overview',
@@ -407,6 +426,7 @@ export const board = {
       groupAverage: 'Average {{mean}}',
       noGradeInGroup: 'You haven’t passed a graded exam in this area yet.',
       roundedInto: 'This area enters the next step with {{grade}}.',
+      roundedRoot: 'This average is first rounded to {{grade}}.',
       otherModules_one: '{{count}} more module doesn’t count (yet)',
       otherModules_other: '{{count}} more modules don’t count (yet)',
       combineHeadingRoot: 'How the final grade comes together',
@@ -526,7 +546,7 @@ export const board = {
     afterLastSemester: 'According to your plan, you reach {{credits}} only after the last semester.',
     atStartOf:
       'According to your plan, you reach {{credits}} at the start of semester {{number}} ({{term}}).',
-    plannedIn: "It's planned for semester {{number}} ({{term}}).",
+    plannedIn: 'Planned for semester {{number}} ({{term}}).',
     alsoNeeded: 'Also required: {{list}}.',
     or: ' or ',
   },
@@ -534,6 +554,7 @@ export const board = {
     label: 'Actions for {{column}}',
     insertBefore: 'Insert semester before',
     insertAfter: 'Insert semester after',
+    full: 'A plan can have at most {{max}} semesters',
     moveLeft: 'Move left',
     moveRight: 'Move right',
     delete: 'Delete semester…',
@@ -558,6 +579,7 @@ export const board = {
   announce: {
     undone: 'Last change undone',
     moved: '{{name}} moved to {{column}}',
+    reordered: '{{name}} is now at position {{position}} of {{total}}',
     semesterInserted: 'New semester inserted at position {{number}}',
     semesterMoved: 'Semester moved to position {{number}}',
     semesterDeleted: '{{column}} deleted',
@@ -568,6 +590,10 @@ export const board = {
     registered: 'marked as registered',
     absent: 'marked as absent',
     withdrawn: 'withdrawal entered',
+    examDateSet: 'exam date {{date}} entered',
+    examDateRemoved: 'exam date removed',
+    recognitionSaved: 'recognition saved',
+    recognitionRemoved: 'recognition removed',
     placeholderAdded: 'Placeholder for {{area}} added to {{column}}',
     placeholderMoved: 'Placeholder for {{area}} moved to {{column}}',
     placeholderRemoved: 'Placeholder for {{area}} removed',

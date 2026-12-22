@@ -7,6 +7,7 @@ import {
   formatTerm,
   type GraduationForecast,
   type Plan,
+  passingGrades,
   prerequisiteCodes,
   type WhatIfAnalysis,
 } from '@study-plan/shared'
@@ -37,6 +38,8 @@ import { Button } from '../ui/button.tsx'
 
 const cardClass = 'rounded-xl bg-white p-4 shadow-sm ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800'
 const headingClass = 'flex items-center gap-1.5 text-sm text-zinc-600 dark:text-zinc-400'
+const scrollListClass =
+  'mt-2 text-sm focus-visible:outline-2 focus-visible:outline-indigo-500 sm:max-h-56 sm:overflow-y-auto'
 const headingIconClass = 'size-4 shrink-0 text-indigo-600 dark:text-indigo-400'
 
 function HintsCard({ hints }: { hints: readonly IssueText[] }) {
@@ -71,10 +74,16 @@ function HintsCard({ hints }: { hints: readonly IssueText[] }) {
             : t('hints.warnings', { count: warnings })}
       </p>
       {hints.length > 0 ? (
-        <ul className="mt-2 space-y-1.5 text-sm sm:max-h-56 sm:overflow-y-auto">
-          {hints.map((hint) => (
+        <ul
+          aria-labelledby={headingId}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: nothing inside is focusable, so keyboard users scroll it here
+          tabIndex={0}
+          className={cn(scrollListClass, 'space-y-1.5')}
+        >
+          {hints.map((hint, index) => (
             <li
-              key={hint.text}
+              // biome-ignore lint/suspicious/noArrayIndexKey: modules can share a name, so two hints can read the same
+              key={index}
               className={cn(
                 'flex items-start gap-1.5',
                 hint.severity === 'error'
@@ -114,13 +123,16 @@ function WhatIfCard({
   const { t } = useTranslation('board')
   const headingId = useId()
   const selectId = useId()
-  const steps = (plan.rules.standardGrades ?? plan.rules.allowedValues)
-    .filter((grade) => grade <= plan.rules.passThreshold)
-    .sort((a, b) => a - b)
+  const steps = passingGrades(plan.rules)
   const bestStep = steps[0]
   const worstStep = steps.at(-1)
   const show = (value: string | null) => (value === null ? '–' : formatGradeString(value))
   const { target } = analysis
+  // Imports and programme updates can leave a target that is not one of the usual steps.
+  const options =
+    plan.targetGrade === undefined || steps.includes(plan.targetGrade)
+      ? steps
+      : [...steps, plan.targetGrade].sort((a, b) => a - b)
 
   let targetText = t('whatIf.pickTarget')
   if (target) {
@@ -152,17 +164,17 @@ function WhatIfCard({
           id={selectId}
           value={plan.targetGrade === undefined ? '' : String(plan.targetGrade)}
           onChange={(event) => onTargetChange(event.target.value === '' ? null : Number(event.target.value))}
-          className="h-8 rounded-lg bg-white px-2 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700"
+          className="h-8 rounded-lg bg-white px-2 text-base ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 sm:text-sm dark:bg-zinc-950 dark:ring-zinc-700"
         >
           <option value="">–</option>
-          {steps.map((grade) => (
+          {options.map((grade) => (
             <option key={grade} value={String(grade)}>
               {formatGrade(grade)}
             </option>
           ))}
         </select>
       </div>
-      <p className="mt-2 text-sm" data-testid="what-if-result">
+      <p role="status" className="mt-2 text-sm" data-testid="what-if-result">
         {targetText}
       </p>
       <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-400">
@@ -210,7 +222,12 @@ function DeadlinesCard({
         </Button>
       </div>
       {upcoming.length > 0 ? (
-        <ul className="mt-2 space-y-2 text-sm sm:max-h-56 sm:overflow-y-auto">
+        <ul
+          aria-labelledby={headingId}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: nothing inside is focusable, so keyboard users scroll it here
+          tabIndex={0}
+          className={cn(scrollListClass, 'space-y-2')}
+        >
           {upcoming.map((event) => (
             <li key={`${event.kind}-${event.code}`} className="flex items-baseline justify-between gap-3">
               <span className="min-w-0">
@@ -258,7 +275,9 @@ function RequirementCard({ plan, requirement }: { plan: Plan; requirement: Credi
   })
   const names = new Map(plan.modules.map((module) => [module.code, module.name]))
   const { eligibleFromIndex, plannedIndex } = requirement
-  const percent = Math.min(100, Math.round((requirement.earnedCredits / requirement.requiredCredits) * 100))
+  const earned = Math.min(requirement.earnedCredits, requirement.requiredCredits)
+  const percent =
+    requirement.requiredCredits > 0 ? Math.round((earned / requirement.requiredCredits) * 100) : 100
 
   let forecast: string
   if (requirement.eligibleNow) forecast = t('requirement.eligibleNow')
@@ -295,7 +314,7 @@ function RequirementCard({ plan, requirement }: { plan: Plan; requirement: Credi
         aria-label={t('requirement.progressLabel', { name: requirement.name })}
         aria-valuemin={0}
         aria-valuemax={requirement.requiredCredits}
-        aria-valuenow={requirement.earnedCredits}
+        aria-valuenow={earned}
       >
         <div
           className="h-full rounded-full bg-linear-to-r from-indigo-600 to-sky-500 dark:from-indigo-400 dark:to-sky-400"

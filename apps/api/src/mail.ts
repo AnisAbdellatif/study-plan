@@ -91,10 +91,16 @@ export function describeSmtpUrl(url: string): NonNullable<MailStatus['server']> 
   }
 }
 
+/** Mail catchers and relays on the same machine speak plain SMTP. */
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]']
+
 export function createSmtpMailer(url: string, from: string): MonitoredMailer {
   // Short timeouts, so an unreachable server fails a sign-up or a dashboard check quickly instead of after minutes.
+  const server = describeSmtpUrl(url)
   const transport = nodemailer.createTransport({
     url,
+    // Otherwise a server, or someone in between, that offers no STARTTLS gets the login and the mails in plain text.
+    requireTLS: server !== null && !server.secure && !LOOPBACK_HOSTS.includes(server.host),
     connectionTimeout: 15_000,
     greetingTimeout: 15_000,
     socketTimeout: 30_000,
@@ -107,7 +113,7 @@ export function createSmtpMailer(url: string, from: string): MonitoredMailer {
   }
   const redact = (message: string) => (password ? message.split(password).join('***') : message)
   return monitored(
-    { transport: 'smtp', from, server: describeSmtpUrl(url) },
+    { transport: 'smtp', from, server },
     async (mail) => {
       await transport.sendMail({
         from,
@@ -460,7 +466,9 @@ export interface CalendarChangeItem {
   title: string
   /** ISO instants; for grouped items the first date. */
   start: string
+  end?: string
   previousStart?: string
+  previousEnd?: string
   location?: string
   previousLocation?: string
   /** Several new or removed dates of one course in one row. */
@@ -491,7 +499,7 @@ const calendarMails = {
       removed: 'Entfernt',
     },
     dates: (count: number, first: string) => `${count} Termine ab ${first}`,
-    more: (count: number) => `… und ${count} weitere Änderungen.`,
+    more: (count: number) => `… und ${count} weitere Änderung${count === 1 ? '' : 'en'}.`,
     disclaimer:
       'Die Änderungen stammen aus Stud.IP. Abonnierte Kalender übernehmen sie beim nächsten Abgleich; Google Kalender kann dafür bis zu einem Tag brauchen.',
     manage: 'Kalender öffnen',
@@ -511,7 +519,7 @@ const calendarMails = {
       removed: 'Removed',
     },
     dates: (count: number, first: string) => `${count} dates from ${first}`,
-    more: (count: number) => `… and ${count} more changes.`,
+    more: (count: number) => `… and ${count} more change${count === 1 ? '' : 's'}.`,
     disclaimer:
       'The changes come from Stud.IP. Subscribed calendars pick them up on their next refresh; Google Calendar can take up to a day.',
     manage: 'Open calendar',
@@ -556,8 +564,13 @@ export function calendarChangesMail(
   const rows = shown.map((item) => {
     let value = when(item.start)
     if (item.count !== undefined && item.count > 1) value = text.dates(item.count, value)
-    else if (item.kind === 'moved' && item.previousStart) value = `${when(item.previousStart)} → ${value}`
-    else if (item.kind === 'room')
+    else if (item.kind === 'moved' && item.previousStart) {
+      // With the same start only the end moved, so the ends have to be shown.
+      const ends = item.previousStart === item.start && item.end && item.previousEnd
+      value = ends
+        ? `${when(item.start)} – ${when(item.previousEnd as string)} → ${when(item.end as string)}`
+        : `${when(item.previousStart)} → ${value}`
+    } else if (item.kind === 'room')
       value = `${value}: ${item.previousLocation || '–'} → ${item.location || '–'}`
     return {
       label: text.labels[item.kind],

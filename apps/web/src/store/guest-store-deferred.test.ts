@@ -84,11 +84,21 @@ describe('guest store with a persist scheduler', () => {
     expect(storedName(memory.data)).toBe('Ersetzt')
 
     store.updatePlan((current) => ({ ...current, name: 'Auch veraltet' }))
-    memory.data.set(STORAGE_KEY, JSON.stringify({ ...JSON.parse(memory.data.get(STORAGE_KEY) ?? '{}') }))
+    const stored = JSON.parse(memory.data.get(STORAGE_KEY) ?? '{}') as { plan: Plan }
+    memory.data.set(STORAGE_KEY, JSON.stringify({ ...stored, plan: { ...stored.plan, name: 'Anderer Tab' } }))
     store.reload()
     queued[1]?.()
-    expect(storedName(memory.data)).toBe('Ersetzt')
-    expect(store.getState().plan?.name).toBe('Ersetzt')
+    expect(storedName(memory.data)).toBe('Anderer Tab')
+    expect(store.getState().plan?.name).toBe('Anderer Tab')
+  })
+
+  it('keeps a pending change when a reload finds nothing new in storage', () => {
+    const memory = memoryStorage(plan())
+    const store = createGuestStore(memory.storage, undefined, () => {})
+    store.updatePlan((current) => ({ ...current, name: 'Noch nicht gespeichert' }))
+    store.reload()
+    store.flush()
+    expect(storedName(memory.data)).toBe('Noch nicht gespeichert')
   })
 
   it('reports a failed deferred write', () => {
