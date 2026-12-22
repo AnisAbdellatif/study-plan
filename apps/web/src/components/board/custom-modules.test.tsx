@@ -49,8 +49,10 @@ describe('custom modules', () => {
 
     await user.type(within(dialog).getByLabelText(/^Leistungspunkte/), '0')
     await user.click(within(dialog).getByRole('button', { name: 'Hinzufügen' }))
-    expect(within(dialog).getByText('Gib einen Namen ein.')).toBeInTheDocument()
-    expect(within(dialog).getByText(/Gib eine Zahl größer als 0/)).toBeInTheDocument()
+    const errors = within(dialog).getAllByRole('alert')
+    expect(errors[0]).toHaveTextContent('Gib einen Namen ein.')
+    expect(errors[1]).toHaveTextContent(/Gib eine Zahl größer als 0/)
+    expect(within(dialog).getByLabelText('Name')).toHaveFocus()
     expect(within(dialog).getByLabelText('Name')).toHaveAttribute('aria-invalid', 'true')
 
     await user.type(within(dialog).getByLabelText('Name'), 'Japanisch A1')
