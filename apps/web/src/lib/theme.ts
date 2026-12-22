@@ -12,9 +12,12 @@ const systemQuery = (): MediaQueryList | null =>
     ? window.matchMedia('(prefers-color-scheme: dark)')
     : null
 
+/** The choice while the browser blocks storage; lasts until the page is reloaded. */
+let unsavedChoice: ThemeChoice | null = null
+
 function savedTheme(): Theme | null {
   try {
-    const value = window.localStorage.getItem(THEME_STORAGE_KEY)
+    const value = unsavedChoice ?? window.localStorage.getItem(THEME_STORAGE_KEY)
     return value === 'light' || value === 'dark' ? value : null
   } catch {
     return null
@@ -41,10 +44,11 @@ export function setTheme(choice: ThemeChoice): void {
   try {
     if (choice === 'system') window.localStorage.removeItem(THEME_STORAGE_KEY)
     else window.localStorage.setItem(THEME_STORAGE_KEY, choice)
+    unsavedChoice = null
   } catch {
-    // Without storage the choice lasts until the page is reloaded.
+    unsavedChoice = choice
   }
-  applyTheme(choice === 'system' ? currentTheme() : choice)
+  applyTheme()
   for (const listener of listeners) listener()
 }
 
@@ -59,6 +63,7 @@ function subscribe(listener: () => void): () => void {
   }
   const onStorage = (event: StorageEvent) => {
     if (event.key !== THEME_STORAGE_KEY && event.key !== null) return
+    unsavedChoice = null
     applyTheme()
     listener()
   }
