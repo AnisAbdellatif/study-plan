@@ -6,8 +6,10 @@ const SAVE_DELAY_MS = 500
 export interface Draft<T> {
   /** Shows a change now and saves it shortly after the last one. */
   change: (next: T) => void
-  /** Saves what is still waiting or failed; resolves once nothing is on its way any more. */
+  /** Saves what is still waiting or failed, after a running save; resolves once nothing is on its way any more. */
   flush: () => Promise<void>
+  /** The same for a page that is being closed: does not wait for a running save. */
+  flushNow: () => void
   /** Takes over what the server had `since` then, unless something newer is here. */
   accept: (stored: T, since: number) => void
 }
@@ -22,7 +24,11 @@ export function createDraft<T>(
   show: (value: T, state: SaveState) => void,
 ): Draft<T> {
   let value = initial
+  /** What the server has as far as known here. A request on its way counts as saved until it fails. */
   let base = initial
+  /** The sent values are numbered, so that after several failures `base` ends at the oldest one. */
+  let baseNumber = 0
+  let lastNumber = 0
   let timer: number | undefined
   /** Requests on their way: one, or two when the page is closed during a save. */
   let running = 0
@@ -44,17 +50,25 @@ export function createDraft<T>(
     running += 1
     const next = value
     const before = base
+    const beforeNumber = baseNumber
+    lastNumber += 1
+    const number = lastNumber
     base = next
+    baseNumber = number
     update()
     try {
       const stored = await save(next, before)
       savedAt = performance.now()
-      if (value === next) {
+      // Next to another request the answer may lack that one's change, so it is not taken over.
+      if (value === next && baseNumber === number && running === 1) {
         value = stored
         base = stored
       }
     } catch {
-      base = before
+      if (beforeNumber < baseNumber) {
+        base = before
+        baseNumber = beforeNumber
+      }
       failed = true
     }
     running -= 1
@@ -64,21 +78,26 @@ export function createDraft<T>(
   const start = () => {
     settled = Promise.all([settled, send()])
   }
+  const startAfterRunning = () => {
+    window.clearTimeout(timer)
+    timer = undefined
+    if (running > 0) again = true
+    else start()
+  }
 
   return {
     change: (next) => {
       value = next
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        timer = undefined
-        if (running > 0) again = true
-        else start()
-      }, SAVE_DELAY_MS)
+      timer = window.setTimeout(startAfterRunning, SAVE_DELAY_MS)
       update()
     },
     flush: async () => {
-      if (waiting() || failed) start()
+      if (waiting() || failed) startAfterRunning()
       await settled
+    },
+    flushNow: () => {
+      if (waiting() || failed) start()
     },
     accept: (stored, since) => {
       if (waiting() || running > 0 || failed || savedAt > since) return

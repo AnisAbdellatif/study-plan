@@ -23,6 +23,7 @@ import {
   useDeferredValue,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -30,7 +31,7 @@ import {
 import { Trans, useTranslation } from 'react-i18next'
 import { formatDateTime, useAccountSync } from '../components/account-sync.tsx'
 import { useAnnounce } from '../components/announcer.tsx'
-import { createDraft, type SaveState } from '../components/calendar/drafts.ts'
+import { createDraft, type Draft, type SaveState } from '../components/calendar/drafts.ts'
 import { FeedsSection, type LinkContext } from '../components/calendar/feeds-section.tsx'
 import { formatEventStart, formatTime, regroup } from '../components/calendar/format.ts'
 import { LinkBadge, linkName } from '../components/calendar/links.tsx'
@@ -135,6 +136,7 @@ function useCalendarDrafts(
   overview: CalendarOverview,
   initialDisplay: CalendarDisplay,
   setOverview: OverviewSetter,
+  isCurrent: () => boolean,
 ) {
   const [display, setDisplay] = useState(initialDisplay)
   const [selections, setSelections] = useState<Record<string, CalendarSelection>>(() =>
@@ -143,6 +145,10 @@ function useCalendarDrafts(
   const [states, setStates] = useState<Record<string, SaveState>>({})
 
   const [drafts] = useState(() => {
+    const checkAccount = () => {
+      if (!isCurrent()) throw new Error('The account has changed')
+    }
+    const selections = new Map<string, Draft<CalendarSelection>>()
     const showState = (key: string, state: SaveState) =>
       setStates((current) => ({ ...current, [key]: state }))
     /** The server moved the subjects of feeds along with their courses. */
@@ -164,48 +170,62 @@ function useCalendarDrafts(
       createDraft(
         selection,
         async (next, base) => {
+          checkAccount()
           const stored = await calendarApi.saveSelection(id, next, base)
           // Only the subject counts of the feeds wait for this; the choice itself is saved.
           if (next.courseSubjects !== base.courseSubjects) void followSubjects().catch(() => {})
           return keepTyped(stored, next)
         },
         (value, state) => {
+          // The link was removed while this was saved.
+          if (!selections.has(id)) return
           setSelections((current) => ({ ...current, [id]: value }))
           showState(id, state)
         },
       )
+    for (const source of overview.sources) selections.set(source.id, selectionDraft(source))
     return {
-      display: createDraft(initialDisplay, calendarApi.saveDisplay, (value, state) => {
-        setDisplay(value)
-        showState(DISPLAY, state)
-      }),
-      selections: new Map(overview.sources.map((source) => [source.id, selectionDraft(source)])),
+      display: createDraft(
+        initialDisplay,
+        async (next, base) => {
+          checkAccount()
+          return calendarApi.saveDisplay(next, base)
+        },
+        (value, state) => {
+          setDisplay(value)
+          showState(DISPLAY, state)
+        },
+      ),
+      selections,
       selectionDraft,
     }
   })
 
   const flush = useCallback(
-    () =>
-      Promise.all([drafts.display.flush(), ...[...drafts.selections.values()].map((item) => item.flush())]),
+    () => Promise.all([drafts.display, ...drafts.selections.values()].map((draft) => draft.flush())),
     [drafts],
   )
 
   // Leaving the page or closing the tab saves what is still waiting instead of dropping it.
   useEffect(() => {
-    const leave = () => void flush()
-    window.addEventListener('pagehide', leave)
-    return () => {
-      window.removeEventListener('pagehide', leave)
-      leave()
+    const close = () => {
+      for (const draft of [drafts.display, ...drafts.selections.values()]) draft.flushNow()
     }
-  }, [flush])
+    window.addEventListener('pagehide', close)
+    return () => {
+      // The tab may still be closed before the last save is through.
+      void flush().then(() => window.removeEventListener('pagehide', close))
+    }
+  }, [drafts, flush])
 
   /** Runs a request that answers with a new overview. Waiting changes are saved first, later ones stay. */
   const load = useCallback(
     async (request: () => Promise<CalendarOverview>, then?: (next: CalendarOverview) => void) => {
       await flush()
+      if (!isCurrent()) return
       const since = performance.now()
       const next = await request()
+      if (!isCurrent()) return
       if (next.display) drafts.display.accept(next.display, since)
       const gone = new Set(drafts.selections.keys())
       for (const source of next.sources) {
@@ -224,7 +244,7 @@ function useCalendarDrafts(
       setOverview(next)
       then?.(next)
     },
-    [drafts, flush, setOverview],
+    [drafts, flush, setOverview, isCurrent],
   )
 
   const updateSelection = useCallback(
@@ -248,8 +268,43 @@ function useCalendarDrafts(
 }
 
 export function CalendarPage() {
-  const { t } = useTranslation(['calendar', 'common', 'auth'])
+  const { t } = useTranslation(['common', 'auth'])
   const { user, sessionPending, sessionFailed, retrySession } = useAccountSync()
+  const userId = user?.id
+  const currentUserId = useRef(userId)
+  // Set before the calendar of the previous account is taken down and wants to save what is waiting.
+  useLayoutEffect(() => {
+    currentUserId.current = userId
+  }, [userId])
+
+  if (sessionPending)
+    return (
+      <PageLayout>
+        <LoadingText>{t('common:loading')}</LoadingText>
+      </PageLayout>
+    )
+  if (sessionFailed)
+    return (
+      <PageLayout>
+        <RetryAlert message={t('auth:account.unreachable')} onRetry={retrySession} />
+      </PageLayout>
+    )
+  if (!userId) return <Navigate to="/sign-in" replace />
+
+  return <AccountCalendar key={userId} userId={userId} currentUserId={currentUserId} />
+}
+
+/** Everything of one account. Another account gets a new one, so late answers for this one lead nowhere. */
+function AccountCalendar({
+  userId,
+  currentUserId,
+}: {
+  userId: string
+  /** Who is signed in now: requests carry that session, so nothing of another account may be sent any more. */
+  currentUserId: RefObject<string | undefined>
+}) {
+  const { t } = useTranslation(['calendar', 'common'])
+  const isCurrent = useCallback(() => currentUserId.current === userId, [currentUserId, userId])
   const [overview, setOverview] = useState<CalendarOverview | null>(null)
   const [loadError, setLoadError] = useState(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -270,28 +325,13 @@ export function CalendarPage() {
     }
   }, [])
 
-  const userId = user?.id
-  useEffect(() => (userId ? load() : undefined), [userId, load])
+  useEffect(() => load(), [load])
 
   /** The pressed button goes away with the error. */
   const retry = (action: () => void) => () => {
     action()
     headingRef.current?.focus()
   }
-
-  if (sessionPending)
-    return (
-      <PageLayout>
-        <LoadingText>{t('common:loading')}</LoadingText>
-      </PageLayout>
-    )
-  if (sessionFailed)
-    return (
-      <PageLayout>
-        <RetryAlert message={t('auth:account.unreachable')} onRetry={retrySession} />
-      </PageLayout>
-    )
-  if (!user) return <Navigate to="/sign-in" replace />
 
   return (
     <PageLayout headingRef={headingRef}>
@@ -304,6 +344,7 @@ export function CalendarPage() {
           overview={overview}
           initialDisplay={overview.display}
           setOverview={setOverview}
+          isCurrent={isCurrent}
           onDisconnected={() => headingRef.current?.focus()}
         />
       ) : (
@@ -639,15 +680,18 @@ function ConnectedCalendar({
   overview,
   initialDisplay,
   setOverview,
+  isCurrent,
   onDisconnected,
 }: {
   overview: CalendarOverview
   initialDisplay: CalendarDisplay
   setOverview: OverviewSetter
+  /** Whether the account this calendar belongs to is still the one signed in. */
+  isCurrent: () => boolean
   onDisconnected: () => void
 }) {
   const { t } = useTranslation(['calendar', 'common'])
-  const drafts = useCalendarDrafts(overview, initialDisplay, setOverview)
+  const drafts = useCalendarDrafts(overview, initialDisplay, setOverview, isCurrent)
   const { display, selections, updateDisplay, updateSelection, state } = drafts
   const subjectsRef = useRef<HTMLHeadingElement>(null)
   const displayRef = useRef<HTMLHeadingElement>(null)

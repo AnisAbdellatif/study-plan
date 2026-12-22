@@ -22,6 +22,7 @@ function setup() {
   return {
     draft,
     requests,
+    shown,
     last: () => shown.at(-1),
     sent: () => requests.map(({ next, base }) => [base, next]),
   }
@@ -72,11 +73,102 @@ it('does not wait for a running save when the page is closed', async () => {
   draft.change('b')
   await vi.advanceTimersByTimeAsync(500)
   draft.change('c')
-  void draft.flush()
+  draft.flushNow()
   expect(sent()).toEqual([
     ['a', 'b'],
     ['b', 'c'],
   ])
+})
+
+/** 'a' is saved, 'b' is on its way and 'c' waits: two changes, of which either request can fail. */
+async function duringSave() {
+  const setupResult = setup()
+  setupResult.draft.change('b')
+  await vi.advanceTimersByTimeAsync(500)
+  setupResult.draft.change('c')
+  return setupResult
+}
+const settle = () => vi.advanceTimersByTimeAsync(0)
+
+it('waits for a running save on a flush and sends its change again when it failed', async () => {
+  const { draft, requests, last, sent } = await duringSave()
+  const flushed = vi.fn()
+  void draft.flush().then(flushed)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(sent()).toEqual([['a', 'b']])
+
+  requests[0]?.fail()
+  await settle()
+  expect(sent()[1]).toEqual(['a', 'c'])
+  expect(last()).toEqual(['c', 'saving'])
+  expect(flushed).not.toHaveBeenCalled()
+  requests[1]?.answer('c')
+  await settle()
+  expect(flushed).toHaveBeenCalled()
+  expect(last()).toEqual(['c', 'saved'])
+  expect(sent()).toHaveLength(2)
+})
+
+it('keeps both changes when the running save and the one after it fail', async () => {
+  const { draft, requests, last, sent, shown } = await duringSave()
+  const flushed = vi.fn()
+  void draft.flush().then(flushed)
+  requests[0]?.fail()
+  await settle()
+  requests[1]?.fail()
+  await settle()
+  expect(flushed).toHaveBeenCalled()
+  expect(last()).toEqual(['c', 'error'])
+  void draft.flush()
+  expect(sent()).toEqual([
+    ['a', 'b'],
+    ['a', 'c'],
+    ['a', 'c'],
+  ])
+  expect(shown.some(([, state]) => state === 'saved')).toBe(false)
+})
+
+it.each([
+  { name: 'the first fails, then the second is saved', first: 0, saved: 1 },
+  { name: 'the second is saved, then the first fails', first: 1, saved: 1 },
+  { name: 'the first fails, then the second', first: 0, saved: null },
+  { name: 'the second fails, then the first', first: 1, saved: null },
+])('sends everything again after two saves side by side: $name', async ({ first, saved }) => {
+  const { draft, requests, last, sent, shown } = await duringSave()
+  draft.flushNow()
+  for (const index of [first, 1 - first]) {
+    // The server never got the change from a to b, so its answer lacks it.
+    if (index === saved) requests[index]?.answer('c without b')
+    else requests[index]?.fail()
+    await settle()
+  }
+  expect(last()).toEqual(['c', 'error'])
+  expect(shown.some(([, state]) => state === 'saved')).toBe(false)
+  void draft.flush()
+  expect(sent()).toHaveLength(3)
+  expect(sent()[2]).toEqual(['a', 'c'])
+  requests[2]?.answer('c')
+  await settle()
+  expect(last()).toEqual(['c', 'saved'])
+})
+
+it('sends a failed change again only after the save that still runs beside it', async () => {
+  const { draft, requests, last, sent } = await duringSave()
+  draft.flushNow()
+  requests[0]?.fail()
+  await settle()
+  expect(last()).toEqual(['c', 'saving'])
+  const flushed = vi.fn()
+  void draft.flush().then(flushed)
+  expect(sent()).toHaveLength(2)
+  requests[1]?.answer('c without b')
+  await settle()
+  expect(sent()[2]).toEqual(['a', 'c'])
+  expect(flushed).not.toHaveBeenCalled()
+  requests[2]?.answer('c')
+  await settle()
+  expect(flushed).toHaveBeenCalled()
+  expect(last()).toEqual(['c', 'saved'])
 })
 
 it('takes over what the server has unless a save finished after it was asked', async () => {
