@@ -63,7 +63,7 @@ export const calendar: Messages<typeof de> = {
     remove: 'Remove',
     removeTitle: 'Remove the Stud.IP connection?',
     removeBody:
-      'The connection and its dates are deleted. Your calendars then show only the dates of the other connections.',
+      'The connection, its dates and your choices for it are deleted, and so are the calendars that show only this connection. Their subscription URLs stop working. Calendars with several connections stay and show only the dates of the others.',
     removeLastBody:
       'This is your last Stud.IP connection. It, all dates, your choices and every subscription URL are deleted. Subscribed calendars stop receiving dates.',
     removeConfirm: 'Remove',

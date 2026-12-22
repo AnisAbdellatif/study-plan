@@ -61,7 +61,7 @@ export const calendar = {
     remove: 'Entfernen',
     removeTitle: 'Stud.IP-Verbindung entfernen?',
     removeBody:
-      'Die Verbindung und ihre Termine werden gelöscht. Deine Kalender zeigen dann nur noch die Termine der anderen Verbindungen.',
+      'Die Verbindung, ihre Termine und deine Auswahl dafür werden gelöscht, ebenso die Kalender, die nur diese Verbindung zeigen. Ihre Abo-Adressen funktionieren dann nicht mehr. Kalender mit mehreren Verbindungen bleiben und zeigen nur noch die Termine der anderen.',
     removeLastBody:
       'Das ist deine letzte Stud.IP-Verbindung. Sie, alle Termine, deine Auswahl und alle Abo-Adressen werden gelöscht. Abonnierte Kalender bekommen danach keine Termine mehr.',
     removeConfirm: 'Entfernen',
