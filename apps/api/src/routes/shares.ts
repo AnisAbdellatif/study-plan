@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { toSharedPlan } from '@study-plan/shared'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 import type { Config } from '../config.ts'
@@ -31,8 +31,12 @@ export function planShareRoutes(db: Database, config: Config) {
     return row?.id ?? null
   }
 
-  const revokeActive = (planId: string) =>
-    db
+  /** Locks the plan, so parallel requests cannot leave a second or a revoked link working. */
+  const lockPlan = (tx: Database, planId: string) =>
+    tx.select({ id: plan.id }).from(plan).where(eq(plan.id, planId)).for('no key update')
+
+  const revokeActive = (tx: Database, planId: string) =>
+    tx
       .update(planShare)
       .set({ revokedAt: new Date() })
       .where(and(eq(planShare.planId, planId), isNull(planShare.revokedAt)))
@@ -60,18 +64,26 @@ export function planShareRoutes(db: Database, config: Config) {
     if (!options.success) return c.json({ error: 'invalid_request' }, 400)
     // Grades are encrypted in the browser, so a link never shows them; the option of older clients is ignored.
     const includeGrades = false
-    await revokeActive(planId)
     const token = createToken()
-    const [share] = await db
-      .insert(planShare)
-      .values({ planId, tokenHash: hashShareToken(token), includeGrades })
-      .returning({ createdAt: planShare.createdAt })
+    const share = await db.transaction(async (tx) => {
+      const [locked] = await lockPlan(tx, planId)
+      if (!locked) return undefined
+      // Only the link replaced last stays on record, so renewing it often does not pile up rows.
+      await tx.delete(planShare).where(and(eq(planShare.planId, planId), isNotNull(planShare.revokedAt)))
+      await revokeActive(tx, planId)
+      const [created] = await tx
+        .insert(planShare)
+        .values({ planId, tokenHash: hashShareToken(token), includeGrades })
+        .returning({ createdAt: planShare.createdAt })
+      return created
+    })
+    if (!share) return c.json({ error: 'not_found' }, 404)
     c.header('Cache-Control', 'no-store')
     return c.json(
       {
         token,
         url: `${config.publicUrl}/shared/${token}`,
-        createdAt: share?.createdAt ?? null,
+        createdAt: share.createdAt,
         includeGrades,
       },
       201,
@@ -81,7 +93,10 @@ export function planShareRoutes(db: Database, config: Config) {
   routes.delete('/:id/share', async (c) => {
     const planId = await ownedPlanId(c)
     if (!planId) return c.json({ error: 'not_found' }, 404)
-    await revokeActive(planId)
+    await db.transaction(async (tx) => {
+      await lockPlan(tx, planId)
+      await revokeActive(tx, planId)
+    })
     return c.body(null, 204)
   })
 
