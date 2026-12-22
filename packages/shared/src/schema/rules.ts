@@ -113,6 +113,23 @@ const keepBestSchema = z.object({
   quotas: z.array(creditQuotaSchema).optional(),
 })
 
+/** Real calculations are a handful of levels deep; far more would overflow the call stack while parsing. */
+const MAX_AGGREGATION_LEVELS = 100
+
+/** Walks level by level instead of recursing, so it copes with any depth. */
+function exceedsMaxLevels(root: unknown): boolean {
+  let level: unknown[] = [root]
+  for (let depth = 0; level.length > 0; depth++) {
+    if (depth === MAX_AGGREGATION_LEVELS) return true
+    level = level.flatMap((node) => {
+      const children = (node as { children?: unknown } | null | undefined)?.children
+      if (!Array.isArray(children)) return []
+      return children.flatMap((child) => (child?.node === undefined ? [] : [child.node]))
+    })
+  }
+  return false
+}
+
 export const aggregationNodeSchema: z.ZodType<AggregationNode> = z.lazy(() =>
   z
     .object({
@@ -194,7 +211,12 @@ export const gradeRulesSchema = z
     /** Which passing attempt counts when a module has several (Notenverbesserung). */
     attemptSelection: z.enum(['best', 'latest']),
     finalRounding: roundingSpecSchema,
-    aggregation: aggregationNodeSchema,
+    aggregation: z.preprocess((node, ctx) => {
+      if (exceedsMaxLevels(node)) {
+        ctx.addIssue({ code: 'custom', message: `More than ${MAX_AGGREGATION_LEVELS} nested groups` })
+      }
+      return node
+    }, aggregationNodeSchema),
   })
   .superRefine((rules, ctx) => {
     const allowed = new Set(rules.allowedValues)

@@ -1,6 +1,13 @@
 import type { Attempt } from '../engine/compute.ts'
 import type { GradeRules } from '../schema/rules.ts'
-import { detachFromGroup, isPlaceholderId, type Plan, type PlanModule, type PlanSemester } from './plan.ts'
+import {
+  detachFromGroup,
+  isPlaceholderId,
+  MAX_SEMESTERS,
+  type Plan,
+  type PlanModule,
+  type PlanSemester,
+} from './plan.ts'
 import { type Term, termSchema } from './terms.ts'
 
 /** Thrown when an operation refers to a module or semester the plan does not have. */
@@ -171,12 +178,13 @@ function nextSemesterId(plan: Plan): string {
 
 /**
  * Inserts an empty semester at `index` (0 = before the first, length = after the last). Terms follow the position,
- * so the semesters after it start one term later.
+ * so the semesters after it start one term later. A plan with `MAX_SEMESTERS` semesters stays as it is.
  */
 export function insertSemester(plan: Plan, index: number): Plan {
   if (!Number.isInteger(index) || index < 0 || index > plan.semesters.length) {
     throw new PlanError(`Invalid semester position ${index}`)
   }
+  if (plan.semesters.length >= MAX_SEMESTERS) return plan
   const semesters = [...plan.semesters]
   semesters.splice(index, 0, { id: nextSemesterId(plan), kind: 'regular', moduleCodes: [] })
   return { ...plan, semesters }
@@ -228,14 +236,16 @@ export function removeSemester(plan: Plan, semesterId: string): Plan {
   if (!target) throw new PlanError(`Unknown semester "${semesterId}"`)
   if (plan.semesters.length === 1) throw new PlanError('A plan needs at least one semester')
   const removedPlaceholders = new Set(target.moduleCodes.filter(isPlaceholderId))
-  return {
+  const unplanned = target.moduleCodes.filter((code) => !isPlaceholderId(code))
+  const removed: Plan = {
     ...plan,
     semesters: plan.semesters.filter((semester) => semester.id !== semesterId),
-    backlog: [...plan.backlog, ...target.moduleCodes.filter((code) => !isPlaceholderId(code))],
+    backlog: [...plan.backlog, ...unplanned],
     ...(plan.placeholders
       ? { placeholders: plan.placeholders.filter((placeholder) => !removedPlaceholders.has(placeholder.id)) }
       : {}),
   }
+  return unplanned.reduce(detachFromGroup, removed)
 }
 
 /** Removes the last semester. Its modules move to the end of the backlog. */
@@ -253,8 +263,10 @@ export function isIsoDate(value: string): boolean {
 }
 
 /** Sets or clears a module's exam date. Dates are calendar dates, YYYY-MM-DD. */
-export function setExamDate(plan: Plan, code: string, examDate: string | null): Plan {
+export function setExamDate(plan: Plan, code: string, date: string | null): Plan {
   findModule(plan, code)
+  // Some browsers turn a typed year 27 into 0027.
+  const examDate = date?.replace(/^00(?=\d\d-)/, '20') ?? null
   if (examDate !== null && !isIsoDate(examDate)) throw new PlanError(`Invalid exam date "${examDate}"`)
   return {
     ...plan,

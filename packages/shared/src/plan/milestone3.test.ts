@@ -244,6 +244,12 @@ describe('deadlines', () => {
     expect(planSchema.safeParse({ ...plan, targetGrade: 1.25 }).success).toBe(false)
     expect(() => setExamDate(plan, 'GI-GDS', '15.02.2027')).toThrow()
   })
+
+  it('reads a two-digit year from a date field as 20xx and computes with early years', () => {
+    const plan = setExamDate(planFor(luh), 'GI-GDS', '0027-02-15')
+    expect(plan.modules.find((m) => m.code === 'GI-GDS')?.examDate).toBe('2027-02-15')
+    expect(addDays('0027-02-15', -7)).toBe('0027-02-08')
+  })
 })
 
 describe('createIcs', () => {
@@ -262,7 +268,23 @@ describe('createIcs', () => {
     expect(ics).toContain('DTSTART;VALUE=DATE:20270720\r\nDTEND;VALUE=DATE:20270721')
     expect(ics).toContain('DTSTART;VALUE=DATE:20270713')
     expect(ics).toContain('DTSTAMP:20260913T100000Z')
-    expect(ics).toContain('UID:exam-GIT-HLE-20270720@study-plan')
+    expect(ics).toContain('UID:exam-GIT-HLE@study-plan')
+  })
+
+  it('keeps the UID when the date moves and lets no code break out of its line', () => {
+    const uids = (code: string, date: string) => {
+      const file = createIcs([{ kind: 'exam', code, moduleName: 'M', date }], {
+        calendarName: 'K',
+        now: new Date('2026-09-13T10:00:00Z'),
+        summarize: () => 'x',
+      })
+      expect(file.match(/BEGIN:VEVENT/g)).toHaveLength(1)
+      return file.split('\r\n').filter((line) => line.startsWith('UID:'))
+    }
+    expect(uids('A', '2027-02-10')).toEqual(uids('A', '2027-02-17'))
+    expect(uids('A B', '2027-02-10')).not.toEqual(uids('A_B', '2027-02-10'))
+    expect(uids('A\r\nBEGIN:VEVENT', '2027-02-10')).toEqual(['UID:exam-A%0D%0ABEGIN%3AVEVENT@study-plan'])
+    expect(uids('\ud83d', '2027-02-10')).toEqual(['UID:exam-_@study-plan'])
   })
 
   it('escapes text and folds long lines at 75 octets without losing content', () => {

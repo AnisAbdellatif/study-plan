@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { presetSchema } from '../schema/preset.ts'
+import { moduleDetailsSchema, presetSchema } from '../schema/preset.ts'
 import { buildExtractionPrompt } from './prompt.ts'
 import { describeIssuesForLlm, extractJson, parseCustomPreset, slugify } from './response.ts'
 
@@ -87,7 +87,7 @@ describe('extraction prompt', () => {
     ]) {
       expect(prompt, term).toContain(term)
     }
-    const detailFields = Object.keys(presetSchema.shape.modules.element.shape.details.unwrap().shape)
+    const detailFields = Object.keys(moduleDetailsSchema.shape)
     for (const field of detailFields) expect(prompt, field).toContain(`\`${field}\``)
   })
 
