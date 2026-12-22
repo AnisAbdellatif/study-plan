@@ -19,12 +19,19 @@ const MAX_TOOL_ROUNDS = 4
 const MAX_REFERENCES = 8
 /** Room for the answer, and for models that think before answering. */
 const MAX_OUTPUT_TOKENS = 2000
+/** Room for MAX_OUTPUT_TOKENS of text; longer replies are cut, so the chat route can accept every reply back. */
+export const MAX_REPLY_LENGTH = 12_000
 /** Whole-question budget, below the proxy's response timeout (config/deploy.yml), since answers aren't streamed. */
 const DEADLINE_MS = 100_000
 
 const ANSWER_NOW = {
   de: 'Bitte beantworte meine Frage jetzt mit den Informationen, die du nachgeschlagen hast.',
   en: 'Please answer my question now, using the information you looked up.',
+} as const
+
+const CUT_OFF = {
+  de: '(Die Antwort war zu lang und bricht hier ab. Frag nach, wenn du den Rest brauchst.)',
+  en: '(The answer was too long and breaks off here. Ask again if you need the rest.)',
 } as const
 
 const LANGUAGE = { de: 'German', en: 'English' } as const
@@ -46,7 +53,8 @@ Rules:
 
 /**
  * Answers the last user message of `history`. The model may call the programme tools a few times; if it keeps
- * calling them, a last request without tools forces an answer.
+ * calling them, a last request that forbids tool calls forces an answer. Every request
+ * describes the tools, which providers need to read the earlier calls.
  */
 export async function runChat({
   llm,
@@ -78,17 +86,21 @@ export async function runChat({
     if (next?.cost != null) usage.cost = (usage.cost ?? 0) + next.cost
   }
 
+  const request = {
+    ...(model ? { model } : {}),
+    tools: CHAT_TOOLS,
+    maxTokens: MAX_OUTPUT_TOKENS,
+    temperature: 0.2,
+    signal: callSignal,
+  }
   let reply: string | null = null
   let finishReason: string | null = null
   for (let round = 0; round <= MAX_TOOL_ROUNDS && reply === null; round++) {
     const lastRound = round === MAX_TOOL_ROUNDS
     const response = await llm.complete({
-      ...(model ? { model } : {}),
+      ...request,
       messages,
-      ...(lastRound ? {} : { tools: CHAT_TOOLS }),
-      maxTokens: MAX_OUTPUT_TOKENS,
-      temperature: 0.2,
-      signal: callSignal,
+      ...(lastRound ? { toolChoice: 'none' as const } : {}),
     })
     addUsage(response.usage)
     finishReason = response.finishReason
@@ -108,11 +120,9 @@ export async function runChat({
   // the answer itself; a blank reply is no answer and must not reach the conversation.
   if (!reply) {
     const response = await llm.complete({
-      ...(model ? { model } : {}),
+      ...request,
       messages: [...messages, { role: 'user', content: ANSWER_NOW[locale] }],
-      maxTokens: MAX_OUTPUT_TOKENS,
-      temperature: 0.2,
-      signal: callSignal,
+      toolChoice: 'none',
     })
     addUsage(response.usage)
     finishReason = response.finishReason
@@ -122,7 +132,11 @@ export async function runChat({
     throw new LlmError('invalid_response', `empty answer (finish reason: ${finishReason ?? 'unknown'})`)
   }
 
-  const text = reply
+  const note = `\n\n${CUT_OFF[locale]}`
+  const text =
+    finishReason === 'length' || reply.length > MAX_REPLY_LENGTH
+      ? `${reply.slice(0, MAX_REPLY_LENGTH - note.length)}${note}`
+      : reply
   // Modules named in the answer count as references too, even when the model only searched.
   const mentioned = programme.modules
     .filter((module) => text.includes(module.code))

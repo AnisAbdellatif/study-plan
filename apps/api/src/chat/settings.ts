@@ -42,18 +42,21 @@ export async function chatSettings(db: Database): Promise<ChatSettings> {
   }
 }
 
+/** Saves all settings or none, so the chat is never switched on with an earlier model or limit. */
 export async function updateChatSettings(db: Database, settings: ChatSettings): Promise<void> {
-  for (const [field, key] of Object.entries(KEYS) as [keyof ChatSettings, string][]) {
-    const value = settings[field]
-    if (value === null) {
-      await db.delete(appSetting).where(eq(appSetting.key, key))
-      continue
+  await db.transaction(async (tx) => {
+    for (const [field, key] of Object.entries(KEYS) as [keyof ChatSettings, string][]) {
+      const value = settings[field]
+      if (value === null) {
+        await tx.delete(appSetting).where(eq(appSetting.key, key))
+        continue
+      }
+      await tx
+        .insert(appSetting)
+        .values({ key, value })
+        .onConflictDoUpdate({ target: appSetting.key, set: { value, updatedAt: new Date() } })
     }
-    await db
-      .insert(appSetting)
-      .values({ key, value })
-      .onConflictDoUpdate({ target: appSetting.key, set: { value, updatedAt: new Date() } })
-  }
+  })
 }
 
 /** Messages the account sent today (Berlin time). */
@@ -75,6 +78,12 @@ export async function hasUnlimitedChat(db: Database, userId: string): Promise<bo
   return row.unlimitedChat || row.role === 'admin' || row.role === 'superadmin'
 }
 
+/** Deletes every account's counters older than a week. Runs with each message and with the calendar sync. */
+export async function purgeChatUsage(db: Database, now = new Date()): Promise<void> {
+  const cutoff = berlinDate(new Date(now.getTime() - USAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000))
+  await db.delete(chatUsage).where(lt(chatUsage.day, cutoff))
+}
+
 /**
  * Counts one message if the account is still below the limit, in one statement so parallel requests can't both
  * take the last message. Returns the new count, or null when the limit is reached. A null limit only counts.
@@ -86,8 +95,7 @@ export async function claimChatMessage(
   now = new Date(),
 ): Promise<number | null> {
   const day = berlinDate(now)
-  const cutoff = berlinDate(new Date(now.getTime() - USAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000))
-  await db.delete(chatUsage).where(and(eq(chatUsage.userId, userId), lt(chatUsage.day, cutoff)))
+  await purgeChatUsage(db, now)
   const [row] = await db
     .insert(chatUsage)
     .values({ userId, day, count: 1 })

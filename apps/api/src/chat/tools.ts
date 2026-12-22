@@ -28,7 +28,8 @@ export const CHAT_TOOLS: LlmToolDefinition[] = [
       properties: {
         query: {
           type: 'string',
-          description: 'Words to look for in the module name, code, area, content and learning outcomes.',
+          description:
+            'Words to look for in the module name, code, area, content and learning outcomes. A module matches when it has all of them.',
         },
         areaId: { type: 'string', description: 'Only modules of this area (see get_programme_overview).' },
         offeredIn: {
@@ -85,15 +86,18 @@ const summary = (programme: ChatProgramme, module: ChatModule) => ({
 })
 
 const matches = (module: ChatModule, query: string) => {
-  const needle = query.toLowerCase()
-  return [
+  const texts = [
     module.code,
     module.name,
     module.category,
     module.details?.englishName,
     module.details?.content,
     module.details?.learningOutcomes,
-  ].some((text) => text?.toLowerCase().includes(needle))
+  ].map((text) => text?.toLowerCase())
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => texts.some((text) => text?.includes(word)))
 }
 
 export interface ToolResult {

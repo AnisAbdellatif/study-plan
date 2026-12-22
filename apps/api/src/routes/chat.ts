@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { programmeForChat } from '../chat/programme.ts'
-import { runChat } from '../chat/run-chat.ts'
+import { MAX_REPLY_LENGTH, runChat } from '../chat/run-chat.ts'
 import {
   chatMessagesToday,
   chatSettings,
@@ -19,16 +19,16 @@ import type { AppEnv } from '../types.ts'
 const MAX_MESSAGES = 20
 const MAX_MESSAGE_LENGTH = 4000
 
-const bodySchema = z
+export const chatBodySchema = z
   .object({
     planId: z.uuid(),
     locale: z.enum(['de', 'en']).default('de'),
     messages: z
       .array(
-        z.object({
-          role: z.enum(['user', 'assistant']),
-          content: z.string().trim().max(MAX_MESSAGE_LENGTH),
-        }),
+        z.discriminatedUnion('role', [
+          z.object({ role: z.literal('user'), content: z.string().trim().max(MAX_MESSAGE_LENGTH) }),
+          z.object({ role: z.literal('assistant'), content: z.string().trim().max(MAX_REPLY_LENGTH) }),
+        ]),
       )
       .min(1)
       .max(MAX_MESSAGES)
@@ -66,7 +66,7 @@ export function chatRoutes(db: Database, llm: LlmClient | undefined) {
     const settings = await chatSettings(db)
     if (!llm || !settings.enabled) return c.json({ error: 'chat_unavailable' }, 503)
 
-    const body = bodySchema.safeParse(await c.req.json().catch(() => null))
+    const body = chatBodySchema.safeParse(await c.req.json().catch(() => null))
     if (!body.success) return c.json({ error: 'invalid_request' }, 400)
 
     const userId = c.get('user').id
