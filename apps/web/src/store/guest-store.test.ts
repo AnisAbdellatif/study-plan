@@ -121,6 +121,22 @@ describe('guest store', () => {
     expect(data.has(EXPORT_KEY)).toBe(false)
   })
 
+  it('keeps a plan that did not fit into storage when another tab writes a different one', () => {
+    const { storage, data } = memoryStorage()
+    createGuestStore(storage).replacePlan(plan)
+    const store = createGuestStore({
+      ...storage,
+      setItem: () => {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      },
+    })
+    store.replacePlan({ ...plan, id: 'plan-2', name: 'Nur in diesem Tab' })
+    createGuestStore({ ...storage }).replacePlan({ ...plan, name: 'Aus dem anderen Tab' })
+    expect(data.get(STORAGE_KEY)).toContain('Aus dem anderen Tab')
+    store.reload()
+    expect(store.getState()).toMatchObject({ plan: { name: 'Nur in diesem Tab' }, saveFailed: true })
+  })
+
   it('leaves nothing behind when it is cleared', () => {
     const { storage, data } = memoryStorage({ [STORAGE_KEY]: '{not json' })
     const store = createGuestStore(storage)

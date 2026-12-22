@@ -188,6 +188,8 @@ export function createGuestStore(
       set({ plan: null, loadError: null, saveFailed: false, lastExportedAt: null })
     },
     reload() {
+      // This tab's plan did not fit into storage and exists nowhere else.
+      if (state.saveFailed) return
       // Nothing new in storage, so an edit still waiting to be written stays.
       if (read(STORAGE_KEY) === stored) return
       // Another tab wrote newer data; as before, the last write wins.
