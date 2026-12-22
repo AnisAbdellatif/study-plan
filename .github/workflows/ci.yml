@@ -117,8 +117,10 @@ jobs:
           # Kamal only runs images labelled with its service: `service:` in config/deploy.yml.
           labels: service=study-plan
           tags: ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ github.ref_name }}
-          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ github.ref_name }},mode=max
+          # GitHub scopes this cache by branch, so a dev build can't put layers into main's. A registry cache could be
+          # overwritten by any job with packages: write.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           # Operator details for the legal pages, compiled into the web app. Set them as repository variables.
           build-args: |
             VITE_OPERATOR_NAME=${{ vars.VITE_OPERATOR_NAME }}
