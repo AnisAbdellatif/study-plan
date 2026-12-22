@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -14,6 +15,21 @@ function webHost(href: string | undefined): string | null {
   }
 }
 
+/** Wide content scrolls by itself. It has nothing focusable inside, so the box takes the keyboard focus. */
+function ScrollArea({ className, children }: { className?: string; children: ReactNode }) {
+  const { t } = useTranslation('board')
+  return (
+    <section
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: without focus the keyboard cannot scroll it
+      tabIndex={0}
+      aria-label={t('assistant.scrollArea')}
+      className={`overflow-x-auto focus-visible:outline-2 focus-visible:outline-indigo-500 ${className ?? ''}`}
+    >
+      {children}
+    </section>
+  )
+}
+
 const components: Components = {
   h1: heading,
   h2: heading,
@@ -22,7 +38,11 @@ const components: Components = {
   h5: heading,
   h6: heading,
   ul: ({ children }) => <ul className="list-disc space-y-1 ps-5">{children}</ul>,
-  ol: ({ children }) => <ol className="list-decimal space-y-1 ps-5">{children}</ol>,
+  ol: ({ children, start }) => (
+    <ol start={start} className="list-decimal space-y-1 ps-5">
+      {children}
+    </ol>
+  ),
   // Answers can be steered by prompt injection, so only http(s) links are links, and the real target is always shown.
   a: ({ href, children }) => {
     const host = webHost(href)
@@ -48,9 +68,9 @@ const components: Components = {
     </code>
   ),
   pre: ({ children }) => (
-    <pre className="overflow-x-auto rounded-lg bg-zinc-100 p-2 dark:bg-zinc-800 [&_code]:bg-transparent [&_code]:p-0">
-      {children}
-    </pre>
+    <ScrollArea className="rounded-lg bg-zinc-100 p-2 dark:bg-zinc-800 [&_code]:bg-transparent [&_code]:p-0">
+      <pre>{children}</pre>
+    </ScrollArea>
   ),
   blockquote: ({ children }) => (
     <blockquote className="border-s-2 border-zinc-300 ps-3 text-zinc-700 dark:border-zinc-700 dark:text-zinc-300">
@@ -59,9 +79,9 @@ const components: Components = {
   ),
   hr: () => <hr className="border-zinc-200 dark:border-zinc-800" />,
   table: ({ children }) => (
-    <div className="overflow-x-auto">
+    <ScrollArea>
       <table className="w-full border-collapse text-left text-xs">{children}</table>
-    </div>
+    </ScrollArea>
   ),
   th: ({ children }) => (
     <th className="border-b border-zinc-300 px-2 py-1 font-semibold dark:border-zinc-700">{children}</th>

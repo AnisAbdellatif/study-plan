@@ -115,6 +115,7 @@ export const board = {
     modules: 'Genannte Module',
     you: 'Du',
     assistantName: 'Assistent',
+    scrollArea: 'Breiter Inhalt, seitlich scrollbar',
     disclaimer:
       'Antworten sind unverbindlich und können Fehler enthalten. Maßgeblich sind Prüfungsordnung und Modulhandbuch.',
   },

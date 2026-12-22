@@ -1,11 +1,28 @@
 import { Link } from '@tanstack/react-router'
 import { MessageCircle, RotateCcw, Send } from 'lucide-react'
-import { type FormEvent, type KeyboardEvent, lazy, Suspense, useEffect, useId, useRef, useState } from 'react'
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
-import { currentLocale } from '../i18n/index.ts'
-import { ApiError, type ChatReply, type ChatStatus, chatApi } from '../lib/api.ts'
+import { type ChatStatus, chatApi } from '../lib/api.ts'
 import { cn } from '../lib/cn.ts'
 import { useAccountSync } from './account-sync.tsx'
+import {
+  ask,
+  clearConversation,
+  type Entry,
+  forgetOtherConversations,
+  setDraft,
+  useConversation,
+} from './study-assistant-store.ts'
 import { Button } from './ui/button.tsx'
 import { ConfirmDialog } from './ui/dialog.tsx'
 import { LoadingText } from './ui/spinner.tsx'
@@ -17,33 +34,65 @@ function PlainAnswer({ children }: { children: string }) {
 // If the chunk cannot load (offline, or a deploy replaced it), answers stay readable as plain text.
 const ChatMarkdown = lazy(() => import('./chat-markdown.tsx').catch(() => ({ default: PlainAnswer })))
 
-/** Set once the student confirmed what the assistant sends where. */
+/** Holds the ID of the user who confirmed what the assistant sends where; anyone else is asked again. */
 export const ASSISTANT_CONSENT_KEY = 'study-plan:assistant-consent'
-/** Earlier messages sent along with a question; the API accepts at most 20. */
-const HISTORY_LIMIT = 20
 const MAX_LENGTH = 4000
 
 const SUGGESTIONS = ['summer', 'grade', 'thesis'] as const
 
-interface Entry {
-  role: 'user' | 'assistant'
-  content: string
-  modules?: ChatReply['modules']
-}
-
 const linkClass = 'font-medium text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300'
 
-function readConsent(): boolean {
+function readConsent(): string | null {
   try {
-    return window.localStorage.getItem(ASSISTANT_CONSENT_KEY) === '1'
+    return window.localStorage.getItem(ASSISTANT_CONSENT_KEY)
   } catch {
-    return false
+    return null
   }
 }
 
+/** One message of the conversation. Memoised, so typing a question does not parse every earlier answer again. */
+const Message = memo(function Message({
+  entry,
+  onOpenModule,
+}: {
+  entry: Entry
+  onOpenModule: (code: string) => void
+}) {
+  const { t } = useTranslation('board')
+  return (
+    <div className={cn('flex flex-col gap-1.5', entry.role === 'user' ? 'items-end' : 'items-start')}>
+      <span className="sr-only">
+        {entry.role === 'user' ? t('assistant.you') : t('assistant.assistantName')}:
+      </span>
+      {entry.role === 'user' ? (
+        <p className="max-w-[90%] rounded-2xl bg-indigo-600 px-3 py-2 break-words whitespace-pre-line text-white">
+          {entry.content}
+        </p>
+      ) : entry.content.trim() ? (
+        <div className="max-w-[90%] min-w-0 rounded-2xl bg-white px-3 py-2 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
+          <Suspense fallback={<p className="break-words whitespace-pre-line">{entry.content}</p>}>
+            <ChatMarkdown>{entry.content}</ChatMarkdown>
+          </Suspense>
+        </div>
+      ) : null}
+      {entry.modules && entry.modules.length > 0 ? (
+        <ul className="flex max-w-[90%] flex-wrap gap-1.5" aria-label={t('assistant.modules')}>
+          {entry.modules.map((module) => (
+            <li key={module.code}>
+              <Button size="sm" onClick={() => onOpenModule(module.code)}>
+                {module.name}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+})
+
 /**
- * Questions about the programme of the open plan. The conversation lives only in this component: nothing is stored,
- * and the server sends the language model the programme data, never grades or other personal plan data.
+ * Questions about the programme of the open plan. The conversation is only kept in memory (see
+ * study-assistant-store.ts), and the server sends the language model the programme data, never grades or other personal plan data.
  */
 export function StudyAssistant({
   onOpenModule,
@@ -62,19 +111,19 @@ export function StudyAssistant({
   /** Off where the surrounding dialog already names the assistant. */
   showTitle?: boolean
 }) {
-  const { t } = useTranslation(['board', 'common'])
-  const { user, sync, sessionPending } = useAccountSync()
+  const { t } = useTranslation(['board', 'common', 'auth'])
+  const { user, sync, sessionPending, sessionFailed } = useAccountSync()
   const userId = user?.id ?? null
   const planId = userId ? sync.linkedPlanId() : null
   const inputId = useId()
   const logRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState<ChatStatus | 'loading' | 'error'>('loading')
-  const [consented, setConsented] = useState(readConsent)
-  const [entries, setEntries] = useState<Entry[]>([])
-  const [draft, setDraft] = useState('')
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [statusAttempt, setStatusAttempt] = useState(0)
+  const [consentedUser, setConsentedUser] = useState(readConsent)
+  const consented = userId !== null && consentedUser === userId
+  const { entries, draft, error, pending } = useConversation(userId, planId)
+  const sending = pending !== null
   const [confirmNew, setConfirmNew] = useState(false)
   const focusAfterConsent = useRef(false)
 
@@ -86,6 +135,12 @@ export function StudyAssistant({
     }
   }, [consented, inputId])
 
+  // Without an answer about the session it is not known who is here, so nothing is thrown away yet.
+  useEffect(() => {
+    if (!sessionPending && !sessionFailed) forgetOtherConversations(userId)
+  }, [userId, sessionPending, sessionFailed])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: statusAttempt asks again after an error
   useEffect(() => {
     if (!userId) return
     let active = true
@@ -101,14 +156,7 @@ export function StudyAssistant({
     return () => {
       active = false
     }
-  }, [userId])
-
-  // Another plan can be another programme, so a switch starts a new conversation.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: planId is the trigger, not a value used inside
-  useEffect(() => {
-    setEntries([])
-    setError(null)
-  }, [planId])
+  }, [userId, statusAttempt])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll whenever a message or the progress line appears
   useEffect(() => {
@@ -131,7 +179,8 @@ export function StudyAssistant({
   ) : null
 
   const shell = (children: React.ReactNode) => (
-    <div className={cn('space-y-3 text-sm', className)}>
+    // On a short landscape screen the dialog is lower than the notice, so in the panel this box scrolls.
+    <div className={cn('space-y-3 text-sm', layout === 'panel' && '-m-1 overflow-y-auto p-1', className)}>
       {title}
       {children}
     </div>
@@ -155,7 +204,16 @@ export function StudyAssistant({
   }
   if (!planId) return shell(<p>{t('assistant.saveFirst')}</p>)
   if (status === 'loading') return shell(<LoadingText>{t('common:loading')}</LoadingText>)
-  if (status === 'error') return shell(<p role="alert">{t('assistant.statusError')}</p>)
+  if (status === 'error') {
+    return shell(
+      <>
+        <p role="alert">{t('assistant.statusError')}</p>
+        <Button onClick={() => setStatusAttempt((attempt) => attempt + 1)}>
+          {t('auth:account.plan.retry')}
+        </Button>
+      </>,
+    )
+  }
   if (!status.available) return shell(<p>{t('assistant.unavailable')}</p>)
 
   if (!consented) {
@@ -172,12 +230,12 @@ export function StudyAssistant({
           variant="primary"
           onClick={() => {
             try {
-              window.localStorage.setItem(ASSISTANT_CONSENT_KEY, '1')
+              window.localStorage.setItem(ASSISTANT_CONSENT_KEY, user.id)
             } catch {
               // Without storage the notice returns on the next visit.
             }
             focusAfterConsent.current = true
-            setConsented(true)
+            setConsentedUser(user.id)
           }}
         >
           {t('assistant.consentAccept')}
@@ -187,40 +245,15 @@ export function StudyAssistant({
   }
 
   const send = async (question: string) => {
-    const text = question.trim()
-    if (!text || sending) return
-    const history: Entry[] = [...entries, { role: 'user', content: text }]
-    setEntries(history)
-    setDraft('')
-    setSending(true)
-    setError(null)
-    try {
-      const reply = await chatApi.send({
-        planId,
-        locale: currentLocale(),
-        messages: history
-          .filter((entry) => entry.content.trim() !== '')
-          .slice(-HISTORY_LIMIT)
-          .map(({ role, content }) => ({ role, content })),
-      })
-      setEntries([...history, { role: 'assistant', content: reply.reply, modules: reply.modules }])
-      setStatus((current) =>
-        typeof current === 'object' ? { ...current, remaining: reply.remaining } : current,
-      )
-    } catch (caught) {
-      const code = caught instanceof ApiError ? caught.code : ''
-      if (code === 'chat_quota_exceeded') {
-        setError(t('assistant.quota', { limit: status.dailyLimit }))
-        setStatus((current) => (typeof current === 'object' ? { ...current, remaining: 0 } : current))
-      } else {
-        setError(code === 'chat_unavailable' ? t('assistant.unavailable') : t('assistant.failed'))
-      }
-      // The question stays in the box, so trying again is one tap.
-      setEntries(entries)
-      setDraft(text)
-    } finally {
-      setSending(false)
-    }
+    const remaining = await ask(user.id, planId, question)
+    if (remaining === undefined) return
+    setStatus((current) => (typeof current === 'object' ? { ...current, remaining } : current))
+  }
+
+  const startOver = () => {
+    clearConversation(user.id, planId)
+    // The button that was pressed is gone now.
+    document.getElementById(inputId)?.focus()
   }
 
   const submit = (event: FormEvent) => {
@@ -252,8 +285,7 @@ export function StudyAssistant({
             <Button
               size="sm"
               variant="ghost"
-              disabled={sending}
-              onClick={() => (entries.length > 2 ? setConfirmNew(true) : setEntries([]))}
+              onClick={() => (entries.length > 2 ? setConfirmNew(true) : startOver())}
             >
               <RotateCcw aria-hidden className="size-4" />
               {t('assistant.newConversation')}
@@ -267,8 +299,10 @@ export function StudyAssistant({
         role="log"
         aria-live="polite"
         aria-label={t('assistant.title')}
+        // In the panel only the log scrolls, and an answer has nothing focusable to scroll it with the keyboard.
+        tabIndex={layout === 'panel' ? 0 : undefined}
         className={cn(
-          'space-y-3 rounded-lg bg-zinc-50 p-3 ring-1 ring-zinc-200 dark:bg-zinc-950/60 dark:ring-zinc-800',
+          'space-y-3 rounded-lg bg-zinc-50 p-3 ring-1 ring-zinc-200 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950/60 dark:ring-zinc-800',
           layout === 'panel' && 'min-h-0 flex-1 overflow-y-auto',
         )}
       >
@@ -291,37 +325,8 @@ export function StudyAssistant({
           </div>
         ) : (
           entries.map((entry, index) => (
-            <div
-              // biome-ignore lint/suspicious/noArrayIndexKey: messages are only appended and never reordered
-              key={index}
-              className={cn('flex flex-col gap-1.5', entry.role === 'user' ? 'items-end' : 'items-start')}
-            >
-              <span className="sr-only">
-                {entry.role === 'user' ? t('assistant.you') : t('assistant.assistantName')}:
-              </span>
-              {entry.role === 'user' ? (
-                <p className="max-w-[90%] rounded-2xl bg-indigo-600 px-3 py-2 break-words whitespace-pre-line text-white">
-                  {entry.content}
-                </p>
-              ) : entry.content.trim() ? (
-                <div className="max-w-[90%] min-w-0 rounded-2xl bg-white px-3 py-2 ring-1 ring-zinc-200 dark:bg-zinc-900 dark:ring-zinc-800">
-                  <Suspense fallback={<p className="break-words whitespace-pre-line">{entry.content}</p>}>
-                    <ChatMarkdown>{entry.content}</ChatMarkdown>
-                  </Suspense>
-                </div>
-              ) : null}
-              {entry.modules && entry.modules.length > 0 ? (
-                <ul className="flex max-w-[90%] flex-wrap gap-1.5" aria-label={t('assistant.modules')}>
-                  {entry.modules.map((module) => (
-                    <li key={module.code}>
-                      <Button size="sm" onClick={() => onOpenModule(module.code)}>
-                        {module.name}
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
+            // biome-ignore lint/suspicious/noArrayIndexKey: messages are only appended and never reordered
+            <Message key={index} entry={entry} onOpenModule={onOpenModule} />
           ))
         )}
         {sending ? <LoadingText>{t('assistant.thinking')}</LoadingText> : null}
@@ -334,7 +339,7 @@ export function StudyAssistant({
         title={t('assistant.newConversationTitle')}
         description={t('assistant.newConversationBody')}
         confirmLabel={t('assistant.newConversationConfirm')}
-        onConfirm={() => setEntries([])}
+        onConfirm={startOver}
       />
 
       <div
@@ -347,7 +352,7 @@ export function StudyAssistant({
       >
         {error ? (
           <p role="alert" className="text-red-700 dark:text-red-400">
-            {error}
+            {error === 'quota' ? t('assistant.quota', { limit: status.dailyLimit }) : t(`assistant.${error}`)}
           </p>
         ) : exhausted ? (
           <p role="status" className="text-zinc-700 dark:text-zinc-300">
@@ -366,7 +371,7 @@ export function StudyAssistant({
             value={draft}
             disabled={exhausted}
             placeholder={t('assistant.placeholder')}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => setDraft(user.id, planId, event.target.value)}
             onKeyDown={onKeyDown}
             className="min-h-11 flex-1 resize-none rounded-lg bg-white px-3 py-2 text-base ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:opacity-50 sm:text-sm dark:bg-zinc-950 dark:ring-zinc-700"
           />

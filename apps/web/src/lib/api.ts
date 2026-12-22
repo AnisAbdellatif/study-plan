@@ -145,8 +145,8 @@ export interface ChatRequest {
 /** The study assistant. The server sends the model the plan's programme data only, never grades. */
 export const chatApi = {
   status: (): Promise<ChatStatus> => request<ChatStatus>('/api/chat/status'),
-  send: (body: ChatRequest): Promise<ChatReply> =>
-    request<ChatReply>('/api/chat', { method: 'POST', body: JSON.stringify(body) }),
+  send: (body: ChatRequest, signal?: AbortSignal): Promise<ChatReply> =>
+    request<ChatReply>('/api/chat', { method: 'POST', body: JSON.stringify(body), signal }),
 }
 
 export interface ContactMessage {

@@ -118,6 +118,7 @@ export const board = {
     modules: 'Modules mentioned',
     you: 'You',
     assistantName: 'Assistant',
+    scrollArea: 'Wide content, scrolls sideways',
     disclaimer:
       'Answers are not binding and may contain mistakes. The examination regulations and module handbook are authoritative.',
   },
