@@ -27,7 +27,8 @@ const informatik = {
 
 const label = 'Informatik B.Sc., Universität Musterstadt, PO 2024'
 
-function mockApi() {
+function mockApi({ failFirstList = false } = {}) {
+  let lists = 0
   let presets = [informatik]
   let uploads = 0
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -49,7 +50,10 @@ function mockApi() {
       })
     }
     if (url.startsWith('/api/admin/users?')) return respond({ users: [] })
-    if (url === '/api/presets') return respond({ presets })
+    if (url === '/api/presets') {
+      lists += 1
+      return failFirstList && lists === 1 ? respond({ error: 'internal_error' }, 500) : respond({ presets })
+    }
     if (url === '/api/admin/presets' && method === 'POST') {
       uploads += 1
       if (uploads === 1) {
@@ -145,12 +149,17 @@ describe('presets in the admin dashboard', () => {
       within(section).getByLabelText('Studiengangsdatei (JSON) zum Ersetzen auswählen'),
       jsonFile('{}'),
     )
-    expect(await within(section).findByText(`Vorlage ${label} ersetzt.`)).toBeInTheDocument()
-    expect(
+    const replaced = () =>
       fetchMock.mock.calls.some(
         ([url, init]) => url === `/api/admin/presets/${informatik.id}` && init?.method === 'PUT',
-      ),
-    ).toBe(true)
+      )
+    const confirm = await screen.findByRole('alertdialog', { name: 'Vorlage ersetzen?' })
+    expect(confirm).toHaveTextContent(label)
+    expect(confirm).toHaveTextContent('programme.json')
+    expect(replaced()).toBe(false)
+    await user.click(within(confirm).getByRole('button', { name: 'Ersetzen' }))
+    expect(await within(section).findByText(`Vorlage ${label} ersetzt.`)).toBeInTheDocument()
+    expect(replaced()).toBe(true)
 
     await user.click(within(section).getByRole('button', { name: `${label} löschen…` }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Vorlage löschen?' })
@@ -162,6 +171,18 @@ describe('presets in the admin dashboard', () => {
     const audit = await screen.findByRole('region', { name: 'Protokoll' })
     expect(within(audit).getByText('Vorlage ersetzt')).toBeInTheDocument()
     expect(within(audit).getByText(`· Vorlage ${informatik.id}`)).toBeInTheDocument()
+  })
+
+  it('announces a failed list and loads it again', async () => {
+    mockApi({ failFirstList: true })
+    const user = renderAdmin()
+    const section = await screen.findByRole('region', { name: 'Vorlagen' })
+    expect(await within(section).findByRole('alert')).toHaveTextContent(
+      'Die Vorlagen ließen sich nicht laden.',
+    )
+    await user.click(within(section).getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await within(section).findByText('Informatik B.Sc.')).toBeInTheDocument()
+    expect(within(section).getByRole('heading', { name: 'Vorlagen' })).toHaveFocus()
   })
 
   it('shows the section in English', async () => {

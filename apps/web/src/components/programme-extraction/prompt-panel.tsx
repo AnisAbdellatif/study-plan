@@ -44,7 +44,7 @@ export function PromptPanel({ prompt, promptFor, note }: PromptPanelProps) {
           readOnly
           rows={8}
           spellCheck={false}
-          className="mt-1 w-full resize-y overflow-auto rounded-lg bg-zinc-50 p-3 font-mono text-xs ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700"
+          className="mt-1 w-full resize-y overflow-auto rounded-lg bg-zinc-50 p-3 font-mono text-base ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 sm:text-xs dark:bg-zinc-950 dark:ring-zinc-700"
         />
       </div>
       <div className="flex flex-wrap items-center gap-2">

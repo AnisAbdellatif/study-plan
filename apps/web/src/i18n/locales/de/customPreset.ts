@@ -47,9 +47,11 @@ export const customPreset = {
       'In der Antwort steht kein JSON. Vielleicht hat das Sprachmodell eine Rückfrage gestellt oder die Dokumente nicht lesen können. Lies seine Antwort und bitte es, das JSON zu liefern.',
     invalid_json:
       'Das JSON in der Antwort ist fehlerhaft, zum Beispiel unvollständig oder mit fehlenden Anführungszeichen. Oft wurde die Antwort mittendrin abgeschnitten.',
-    invalid_preset: 'Das JSON passt nicht zum erwarteten Aufbau. Diese Stellen sind betroffen:',
+    invalid_preset: 'Das JSON passt nicht zum erwarteten Aufbau.',
+    technicalDetails: 'Technische Details (auf Englisch):',
     more_one: 'und {{count}} weitere Stelle',
     more_other: 'und {{count}} weitere Stellen',
+    report: 'Fehlerbericht zum Markieren und Kopieren',
     copyReport: 'Fehlerbericht für das Sprachmodell kopieren',
     reportHint: 'Schick den Fehlerbericht im selben Chat ab und füge die neue Antwort oben ein.',
   },
@@ -60,7 +62,7 @@ export const customPreset = {
     degree: 'Abschluss',
     university: 'Hochschule',
     poVersion: 'Prüfungsordnung',
-    handbookVersion: 'Modulkatalog',
+    handbookVersion: 'Modulhandbuch',
     standardSemesters: 'Regelstudienzeit',
     semesterCount_one: '{{count}} Semester',
     semesterCount_other: '{{count}} Semester',
@@ -69,8 +71,8 @@ export const customPreset = {
     moduleCount_one: '{{count}} Modul, davon {{graded}} benotet und {{ungraded}} unbenotet',
     moduleCount_other: '{{count}} Module, davon {{graded}} benotet und {{ungraded}} unbenotet',
     details: 'Modulbeschreibungen',
-    detailsCount_one: '{{count}} von {{total}} Modulen mit Angaben aus dem Modulkatalog',
-    detailsCount_other: '{{count}} von {{total}} Modulen mit Angaben aus dem Modulkatalog',
+    detailsCount_one: '{{count}} von {{total}} Modulen mit Angaben aus dem Modulhandbuch',
+    detailsCount_other: '{{count}} von {{total}} Modulen mit Angaben aus dem Modulhandbuch',
     areas: 'Bereiche',
     areaMin: '{{name}}: mindestens {{min}} {{label}}',
     areaRange: '{{name}}: {{min}} bis {{max}} {{label}}',
@@ -78,8 +80,8 @@ export const customPreset = {
     areaChoiceOptional: 'Höchstens eins davon wählen: {{areas}}',
     rounding: 'Endnote',
     examRules: 'Prüfungen',
-    withdrawal_one: 'Rücktritt bis {{count}} Tag vor der Prüfung',
-    withdrawal_other: 'Rücktritt bis {{count}} Tage vor der Prüfung',
+    withdrawal_one: 'Abmeldefrist: {{count}} Tag vor der Prüfung',
+    withdrawal_other: 'Abmeldefrist: {{count}} Tage vor der Prüfung',
     attempts_one: '{{count}} Versuch pro Prüfung',
     attempts_other: '{{count}} Versuche pro Prüfung',
     warningsTitle: 'Bitte prüfen',
@@ -95,8 +97,18 @@ export const customPreset = {
       '{{count}} Modul hat kein empfohlenes Semester und landet unter „Nicht eingeplant“: {{codes}}',
     modules_without_semester_other:
       '{{count}} Module haben kein empfohlenes Semester und landen unter „Nicht eingeplant“: {{codes}}',
-    modules_without_details_one: '{{count}} Modul hat keine Angaben aus dem Modulkatalog: {{codes}}',
-    modules_without_details_other: '{{count}} Module haben keine Angaben aus dem Modulkatalog: {{codes}}',
+    modules_without_details_one: '{{count}} Modul hat keine Angaben aus dem Modulhandbuch: {{codes}}',
+    modules_without_details_other: '{{count}} Module haben keine Angaben aus dem Modulhandbuch: {{codes}}',
+    not_in_average_one:
+      '{{count}} benotetes Modul fehlt in der Notenberechnung und zählt nicht zur Durchschnittsnote: {{codes}}',
+    not_in_average_other:
+      '{{count}} benotete Module fehlen in der Notenberechnung und zählen nicht zur Durchschnittsnote: {{codes}}',
+  },
+  replace: {
+    title: 'Vorlage ersetzen?',
+    description:
+      'Die Vorlage {{name}} bekommt die Daten aus der Datei „{{file}}“. Das lässt sich nicht rückgängig machen. Bestehende Pläne bleiben, wie sie sind.',
+    confirm: 'Ersetzen',
   },
   create: {
     heading: '4. Plan anlegen',
@@ -108,7 +120,7 @@ export const customPreset = {
     intro:
       'Hier liest ein Sprachmodell die aktuellen Dokumente deines Studiengangs neu aus. Bevor sich dein Plan ändert, siehst du genau, was sich ändert. Das brauchst du zum Beispiel:',
     whenNewPo: 'wenn für dich eine neue Prüfungsordnung gilt,',
-    whenHandbook: 'wenn der Modulkatalog aktualisiert wurde,',
+    whenHandbook: 'wenn das Modulhandbuch aktualisiert wurde,',
     whenCorrection: 'wenn in deinem Plan etwas falsch ausgelesen wurde.',
     describeIntro:
       'Die Angaben stammen aus deinem Plan „{{plan}}“. Korrigiere sie, falls sich etwas geändert hat.',

@@ -120,7 +120,7 @@ export function PresetCombobox({ presets, selectedId, onSelect }: PresetCombobox
             setActiveIndex(-1)
           }}
           onKeyDown={onKeyDown}
-          className="h-10 w-full rounded-lg bg-white pr-3 pl-9 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700"
+          className="h-10 w-full rounded-lg bg-white pr-3 pl-9 text-base ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 sm:text-sm dark:bg-zinc-950 dark:ring-zinc-700"
         />
       </div>
       <div aria-live="polite" className="sr-only">
