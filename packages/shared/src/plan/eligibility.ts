@@ -1,7 +1,7 @@
 import { isModulePassed } from '../engine/progress.ts'
 import { toHalves } from '../engine/units.ts'
 import { type Prerequisite, prerequisiteCodes } from '../schema/preset.ts'
-import { countedCreditHalves } from './counted-credits.ts'
+import { countedCreditHalves, lapsedCodes } from './counted-credits.ts'
 import { placeholderCredits } from './placeholders.ts'
 import { countsForDegree, type Plan } from './plan.ts'
 
@@ -25,7 +25,15 @@ export interface CreditRequirement {
   openPrerequisites: Prerequisite[]
 }
 
-export function creditRequirements(plan: Plan): CreditRequirement[] {
+export interface CreditRequirementOptions {
+  /**
+   * Zero-based index of the semester running now (see `semesterIndexAt`). With it, modules left open in semesters
+   * that are over no longer count as future credits.
+   */
+  currentSemesterIndex?: number
+}
+
+export function creditRequirements(plan: Plan, options: CreditRequirementOptions = {}): CreditRequirement[] {
   const passed = new Set(
     plan.modules.filter((module) => isModulePassed(module, plan.rules)).map((module) => module.code),
   )
@@ -35,7 +43,8 @@ export function creditRequirements(plan: Plan): CreditRequirement[] {
   })
 
   const estimates = placeholderCredits(plan)
-  const counted = countedCreditHalves(plan)
+  const lapsed = lapsedCodes(plan, options.currentSemesterIndex)
+  const counted = countedCreditHalves(plan, lapsed)
   return plan.modules
     .filter((module) => module.requiresCredits !== undefined && !module.retired && countsForDegree(module))
     .map((module) => {
@@ -57,7 +66,7 @@ export function creditRequirements(plan: Plan): CreditRequirement[] {
       plan.semesters.forEach((semester, index) => {
         for (const id of semester.moduleCodes) {
           const estimate = estimates.get(id)
-          if (estimate !== undefined)
+          if (estimate !== undefined && !lapsed.has(id))
             plannedBySemester[index] = (plannedBySemester[index] ?? 0) + toHalves(estimate)
         }
       })
