@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { inspect } from 'node:util'
 import {
   createGuestDocument,
   createPlanFromPreset,
@@ -11,7 +12,7 @@ import {
   setModuleResult,
   setTargetGrade,
 } from '@study-plan/shared'
-import { eq, sql } from 'drizzle-orm'
+import { DrizzleQueryError, eq, sql } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createApp, loggedPath } from './app.ts'
 import { CLIENT_IP_HEADER, createAuth } from './auth.ts'
@@ -215,6 +216,33 @@ describe('health and headers', () => {
     expect(logged[0]).toContain('insert into "user"')
     expect(logged[1]).toContain('[api] GET /x\\x0aFAKE\\x1b[31m failed')
     expect(logged.join()).not.toContain('geheim')
+  })
+
+  it('logs a database error during sign-in without the e-mail address', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failingDb = new Proxy(connection.db, {
+      get(target, key) {
+        if (key !== 'select' && key !== 'query') return Reflect.get(target, key)
+        throw new DrizzleQueryError('select 1', ['geheim@example.org'], new Error('down'))
+      },
+    })
+    const failing = createApp({
+      config,
+      db: failingDb,
+      auth: createAuth({ config, db: failingDb, mailer }),
+      mailer,
+    })
+    const response = await failing.request('/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: { origin: config.publicOrigin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'geheim@example.org', password: PASSWORD }),
+    })
+    expect(response.status).toBe(500)
+    expect(log).toHaveBeenCalled()
+    // String() alone would hide the parameters console.error prints with the raw error.
+    const logged = log.mock.calls.map((call) => call.map((part) => inspect(part)).join(' ')).join()
+    expect(logged).toContain('[api] POST /api/auth/sign-in/email failed')
+    expect(logged).not.toContain('geheim')
   })
 
   it('refuses a NUL in JSON, which the database cannot store, but not the escaped text of one', async () => {

@@ -1,6 +1,6 @@
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
+import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { eq } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { Config } from './config.ts'
@@ -116,13 +116,8 @@ export function createAuth({ config, db, mailer }: AuthDependencies) {
       log: (level, message, ...args) =>
         console[level === 'debug' ? 'log' : level](`[auth] ${message}`, ...args.map(loggableError)),
     },
-    onAPIError: {
-      // Replaces Better Auth's own logging, which prints the message of a database error with its parameters.
-      onError: (error) => {
-        if (isAPIError(error) && error.status !== 'INTERNAL_SERVER_ERROR') return
-        console.error('[auth] request failed', loggableError(error))
-      },
-    },
+    // To app.onError, which logs database errors without their data; Better Auth would print them in full.
+    onAPIError: { throw: true },
   })
 }
 

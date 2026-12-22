@@ -86,7 +86,7 @@ console.info(
   `[api] listening on http://${config.host ?? 'localhost'}:${server.port} (${config.env}, public URL ${config.publicUrl})`,
 )
 
-/** Kamal kills the container 30 s after asking it to stop. */
+/** Docker kills the container `stop_timeout` (config/deploy.yml, 35 s) after asking it to stop. */
 const DRAIN_MS = 25_000
 let stopping = false
 
