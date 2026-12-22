@@ -186,7 +186,7 @@ export const presetAreaChoiceSchema = z.object({
 })
 export type PresetAreaChoice = z.infer<typeof presetAreaChoiceSchema>
 
-function* walkAggregation(node: AggregationNode): Generator<{ node: AggregationNode; code?: string }> {
+export function* walkAggregation(node: AggregationNode): Generator<{ node: AggregationNode; code?: string }> {
   yield { node }
   for (const child of node.children) {
     if (child.kind === 'module') yield { node, code: child.code }

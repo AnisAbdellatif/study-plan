@@ -21,7 +21,7 @@ const EXAMPLE = {
   codesAreOfficial: true,
   examRules: { withdrawalDaysBeforeExam: 7, maxAttempts: 3, retakePassedExams: false },
   notes:
-    'Gesamtnote (§ 18 PO): LP-weighted mean of the Fachnoten Grundlagen and Vertiefung, each truncated after the first decimal; the Bachelorarbeit counts twice. Assumption: the Studienverlaufsplan in the Modulhandbuch (p. 4) is for winter starters. Betriebspraktikum (§ 9 PO, p. 6): optional, 15 or 20 LP (12 or 16 weeks), replaces modules of the Wahlbereich; the Wahlmodul "Wahlmodul Informatik" is a placeholder here for the Wahlbereich catalogue.',
+    'Gesamtnote (§ 18 PO): LP-weighted mean of the Fachnote Grundlagen, truncated after the first decimal, the graded Wahlmodule and the Bachelorarbeit, which counts twice. Assumption: the Studienverlaufsplan in the Modulhandbuch (p. 4) is for winter starters. Betriebspraktikum (§ 9 PO, p. 6): optional, 15 or 20 LP (12 or 16 weeks), replaces modules of the Wahlbereich; the Wahlmodul "Wahlmodul Informatik" is a placeholder here for the Wahlbereich catalogue.',
   gradeRules: {
     allowedValues: [1.0, 1.3, 1.7, 2.0, 2.3, 2.7, 3.0, 3.3, 3.7, 4.0, 5.0],
     passThreshold: 4.0,
@@ -42,6 +42,7 @@ const EXAMPLE = {
             children: [{ kind: 'module', code: 'INF-101' }],
           },
         },
+        { kind: 'module', code: 'WB-1' },
         { kind: 'module', code: 'BA', factor: 2 },
       ],
     },
@@ -140,6 +141,8 @@ const EXAMPLE = {
   ],
   areas: [
     { id: 'grundlagen', name: 'Grundlagen', minCredits: 8, moduleCodes: ['INF-101'] },
+    { id: 'schluesselkompetenzen', name: 'Schlüsselkompetenzen', minCredits: 4, moduleCodes: ['SQ-1'] },
+    { id: 'abschluss', name: 'Abschluss', minCredits: 12, moduleCodes: ['BA'] },
     {
       id: 'wahlbereich',
       name: 'Wahlbereich',
