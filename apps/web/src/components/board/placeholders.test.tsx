@@ -92,6 +92,8 @@ describe('choice area tiles', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Optionen ansehen…' }))
     const dialog = await screen.findByRole('dialog', { name: 'Optionen für Vertiefung der Informatik' })
     expect(within(dialog).getByText('Artificial Intelligence I')).toBeInTheDocument()
+    // Nothing in the list takes the focus, so the list itself does and the keyboard can scroll it.
+    expect(within(dialog).getByRole('region', { name: 'Verfügbare Module' })).toHaveAttribute('tabindex', '0')
     expect(
       within(dialog).queryByRole('button', { name: /Artificial Intelligence I/ }),
     ).not.toBeInTheDocument()
@@ -207,6 +209,8 @@ describe('area choices', () => {
       expect(store.getState().plan?.chosenAreas).toEqual({ schwerpunkt: 'vertiefung-informatik' }),
     )
     expect(await screen.findByText('Vertiefung der Informatik als Schwerpunkt gewählt')).toBeInTheDocument()
+    // The button that had the focus is gone.
+    await waitFor(() => expect(within(backlog).getByText('Schwerpunkt')).toHaveFocus())
     const picked = within(group()).getAllByTestId('choice-area-tile')
     expect(picked).toHaveLength(1)
     expect(picked[0]).toHaveTextContent(/Vertiefung der Informatik\s*Gewählt/)

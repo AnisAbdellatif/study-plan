@@ -17,6 +17,7 @@ import { formatCredits } from '../../lib/format.ts'
 import { moduleMatchesQuery } from '../../lib/module-search.ts'
 import { Button } from '../ui/button.tsx'
 import { Dialog } from '../ui/dialog.tsx'
+import { sharedNames } from './shared-names.ts'
 
 export type PickerTarget = { mode: 'choose'; placeholderId: string } | { mode: 'browse'; areaId: string }
 
@@ -30,10 +31,13 @@ export interface PlaceholderPickerDialogProps {
 
 function OptionFacts({
   module,
+  code,
   creditLabel,
   season,
 }: {
   module: PlanModule
+  /** Shown when the name alone does not tell the module apart. */
+  code: string | undefined
   creditLabel: string
   /** Season of the placeholder's semester; null when browsing. */
   season: 'winter' | 'summer' | null
@@ -50,6 +54,7 @@ function OptionFacts({
       ) : null}
       <span className="mt-0.5 flex flex-wrap gap-x-1.5 text-xs text-zinc-600 dark:text-zinc-400">
         <span className="tabular-nums">
+          {code === undefined ? '' : `${code} · `}
           {formatCredits(module.credits)} {creditLabel}
         </span>
         {examKindLabels(module).length > 0 ? <span>· {examKindLabels(module).join(' / ')}</span> : null}
@@ -147,6 +152,8 @@ function PickerBody({
   const [query, setQuery] = useState('')
   const [seasonFilter, setSeasonFilter] = useState<SeasonFilter>('all')
   const [examFilter, setExamFilter] = useState<ExamFilter>('all')
+  const shared = useMemo(() => sharedNames(options), [options])
+  const codeOf = (module: PlanModule) => (shared.has(module.name) ? module.code : undefined)
   const matching = options.filter((module) => moduleMatchesQuery(module, query, showCode))
   const visible = matching.filter(
     (module) => offeredIn(module, seasonFilter) && assessedBy(module, examFilter),
@@ -185,7 +192,7 @@ function PickerBody({
             value={query}
             placeholder={t('picker.searchPlaceholder')}
             onChange={(event) => setQuery(event.target.value)}
-            className="h-10 w-full rounded-lg bg-white pr-3 pl-8 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700"
+            className="h-10 w-full rounded-lg bg-white pr-3 pl-8 text-base sm:text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700"
           />
         </div>
       ) : null}
@@ -207,25 +214,41 @@ function PickerBody({
         />
       ) : null}
       {visible.length > 0 ? (
-        <ul aria-label={t('picker.options')} className="mt-3 max-h-[50dvh] space-y-1.5 overflow-y-auto p-0.5">
-          {visible.map((module) => (
-            <li key={module.code}>
-              {onPick ? (
-                <button
-                  type="button"
-                  onClick={() => onPick(module.code)}
-                  className="w-full rounded-lg bg-white px-3 py-2 text-left ring-1 ring-zinc-200 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-800 dark:hover:bg-indigo-950/40"
-                >
-                  <OptionFacts module={module} creditLabel={creditLabel} season={season} />
-                </button>
-              ) : (
-                <div className="rounded-lg bg-white px-3 py-2 ring-1 ring-zinc-200 dark:bg-zinc-950 dark:ring-zinc-800">
-                  <OptionFacts module={module} creditLabel={creditLabel} season={null} />
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
+        <div
+          // Without buttons in the list, the keyboard can only scroll it when it takes focus itself.
+          {...(onPick ? {} : { role: 'region', tabIndex: 0, 'aria-label': t('picker.options') })}
+          className="mt-3 max-h-[50dvh] overflow-y-auto rounded-lg p-0.5 focus-visible:outline-2 focus-visible:outline-indigo-500"
+        >
+          <ul aria-label={t('picker.options')} className="space-y-1.5">
+            {visible.map((module) => (
+              <li key={module.code}>
+                {onPick ? (
+                  <button
+                    type="button"
+                    onClick={() => onPick(module.code)}
+                    className="w-full rounded-lg bg-white px-3 py-2 text-left ring-1 ring-zinc-200 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-800 dark:hover:bg-indigo-950/40"
+                  >
+                    <OptionFacts
+                      module={module}
+                      code={codeOf(module)}
+                      creditLabel={creditLabel}
+                      season={season}
+                    />
+                  </button>
+                ) : (
+                  <div className="rounded-lg bg-white px-3 py-2 ring-1 ring-zinc-200 dark:bg-zinc-950 dark:ring-zinc-800">
+                    <OptionFacts
+                      module={module}
+                      code={codeOf(module)}
+                      creditLabel={creditLabel}
+                      season={null}
+                    />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : (
         <p className="mt-3 rounded-lg border border-dashed border-zinc-300 p-4 text-center text-sm text-zinc-500 dark:border-zinc-700">
           {options.length === 0
@@ -256,7 +279,7 @@ export function PlaceholderPickerDialog({
 }: PlaceholderPickerDialogProps) {
   const { t } = useTranslation('board')
   const locale = currentLocale()
-  const choices = useMemo(() => choiceAreas(plan), [plan])
+  const choices = useMemo(() => (target === null ? [] : choiceAreas(plan)), [plan, target])
   const label = plan.preset.creditLabel
 
   const placeholderId = target?.mode === 'choose' ? target.placeholderId : null
