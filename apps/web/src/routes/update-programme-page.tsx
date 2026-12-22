@@ -1,6 +1,6 @@
 import { applyPresetUpdate, diffPresetUpdate, hasPresetChanges, type Plan } from '@study-plan/shared'
 import { Link, Navigate, useNavigate } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAnnounce } from '../components/announcer.tsx'
 import { PresetDiffList } from '../components/board/preset-diff.tsx'
@@ -20,10 +20,20 @@ import { useGuestState, useGuestStore } from '../store/guest-store.ts'
 
 export const UPDATE_DRAFT_KEY = 'study-plan:programme-update-draft'
 
+/** Every plan has its own draft, so opening the page for one plan never replaces the draft of another. */
+export const updateDraftKey = (planId: string) => `${UPDATE_DRAFT_KEY}/${planId}`
+
+/** A draft from before that, when all plans shared one key. */
+const sharedDraft = (planId: string): ExtractionDraft | null => {
+  const saved = loadDraft(UPDATE_DRAFT_KEY)
+  return saved?.planId === planId ? saved : null
+}
+
 export function UpdateProgrammePage() {
   const { plan } = useGuestState()
   if (!plan) return <Navigate to="/start" replace />
-  return <UpdateProgramme plan={plan} />
+  // Keyed by the plan: another tab can open a different one, and an answer for this plan must not change that one.
+  return <UpdateProgramme key={plan.id} plan={plan} />
 }
 
 const draftFromPlan = (plan: Plan): ExtractionDraft => ({
@@ -49,14 +59,16 @@ function UpdateProgramme({ plan }: { plan: Plan }) {
     [plan.modules],
   )
   const extraction = useProgrammeExtraction({
-    draftKey: UPDATE_DRAFT_KEY,
-    initialDraft: () => {
-      const saved = loadDraft(UPDATE_DRAFT_KEY)
-      return saved && saved.planId === plan.id ? saved : draftFromPlan(plan)
-    },
+    draftKey: updateDraftKey(plan.id),
+    initialDraft: () => loadDraft(updateDraftKey(plan.id)) ?? sharedDraft(plan.id) ?? draftFromPlan(plan),
     existingModules,
   })
   const { draft, result } = extraction
+
+  // By now the draft is saved under the plan's own key.
+  useEffect(() => {
+    if (sharedDraft(plan.id)) window.sessionStorage.removeItem(UPDATE_DRAFT_KEY)
+  }, [plan.id])
 
   // The plan keeps its programme id, so an update of the same data changes nothing.
   const incoming = useMemo(

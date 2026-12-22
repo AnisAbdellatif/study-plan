@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import example from '../../../../packages/shared/examples/informatik-bsc-example.json'
 import i18n from '../i18n/index.ts'
 import { createAppRouter } from '../router.tsx'
-import { createGuestStore, GuestStoreContext } from '../store/guest-store.ts'
+import { createGuestStore, GuestStoreContext, STORAGE_KEY } from '../store/guest-store.ts'
 
 function renderAt(path: string, plan?: Plan) {
   const store = createGuestStore(window.localStorage)
@@ -47,6 +47,23 @@ describe('landing page', () => {
     await user.click(await screen.findByRole('button', { name: 'Beispiel ansehen' }))
     expect(await screen.findByRole('heading', { name: '1. Semester' })).toBeInTheDocument()
     expect(store.getState().plan?.preset.id).toBe('example/informatik-bsc-example')
+  })
+
+  it('offers the data of an unreadable plan before the example takes its place', async () => {
+    window.localStorage.setItem(STORAGE_KEY, '{broken')
+    const { store, user } = renderAt('/')
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent('Dein gespeicherter Plan konnte nicht gelesen werden.')
+    expect(
+      within(notice).getByRole('button', { name: 'Nicht lesbaren Plan herunterladen' }),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Beispiel ansehen' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Nicht lesbaren Plan ersetzen?' })
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{broken')
+    await user.click(within(dialog).getByRole('button', { name: 'Neuen Plan öffnen' }))
+    expect(await screen.findByRole('heading', { name: '1. Semester' })).toBeInTheDocument()
+    expect(store.unreadableCopy()).toBe('{broken')
   })
 
   it('stays reachable at /about and points students with a plan back to it', async () => {

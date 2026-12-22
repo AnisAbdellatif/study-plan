@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { isLocale, LOCALE_STORAGE_KEY, type Locale } from '../i18n/config.ts'
+import { adoptLanguage } from '../i18n/index.ts'
 import { authClient } from '../lib/auth-client.ts'
 
 export type LocaleSyncAction =
@@ -68,7 +69,7 @@ export function LocaleSync() {
     })
     checkedUser.current = userId
     if (action.kind === 'adopt') {
-      void i18n.changeLanguage(action.locale)
+      void adoptLanguage(action.locale)
     } else if (action.kind === 'update') {
       // Send each change once; a failed request is retried with the next language change or sign-in.
       const key = `${userId}:${action.locale}`
@@ -78,7 +79,7 @@ export function LocaleSync() {
         .then(() => authClient.updateUser({ locale: action.locale }))
         .catch(() => {})
     }
-  }, [userId, accountLocale, uiLocale, i18n])
+  }, [userId, accountLocale, uiLocale])
 
   return null
 }

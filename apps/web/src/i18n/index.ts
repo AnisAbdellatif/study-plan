@@ -1,7 +1,8 @@
 import i18n, { type BackendModule } from 'i18next'
 import { initReactI18next } from 'react-i18next'
+import { guestStore } from '../store/guest-store.ts'
 import { detectLocale, intlLocale, isLocale, LOCALE_STORAGE_KEY, LOCALES, type Locale } from './config.ts'
-import { allNamespaces, coreNamespaces, defaultNS } from './resources.ts'
+import { allNamespaces, defaultNS, namespacesFor } from './resources.ts'
 
 const loaders = import.meta.glob<Record<string, never>>('./locales/*/*.ts')
 
@@ -30,7 +31,7 @@ await i18n
     fallbackLng: false,
     supportedLngs: [...LOCALES],
     defaultNS,
-    ns: coreNamespaces,
+    ns: namespacesFor(window.location.pathname, guestStore.getState().plan !== null),
     interpolation: { escapeValue: false },
     returnEmptyString: false,
     partialBundledLanguages: true,
@@ -49,9 +50,21 @@ function applyDocumentLanguage(language: string) {
 
 applyDocumentLanguage(i18n.language)
 
+/** The language being taken from the account, until it is shown. */
+let adopting: Locale | null = null
+
+/** Shows the account's language without remembering it as this browser's own choice. */
+export function adoptLanguage(locale: Locale) {
+  adopting = locale
+  return i18n.changeLanguage(locale)
+}
+
 // Only an explicit change is remembered; until then the browser language decides.
 i18n.on('languageChanged', (language) => {
   applyDocumentLanguage(language)
+  const adopted = language === adopting
+  adopting = null
+  if (adopted) return
   try {
     window.localStorage.setItem(LOCALE_STORAGE_KEY, language)
   } catch {

@@ -4,6 +4,10 @@ export type AdminTab = (typeof ADMIN_TABS)[number]
 
 export const isAdminTab = (value: unknown): value is AdminTab => ADMIN_TABS.includes(value as AdminTab)
 
-/** Unknown or missing values open the overview; leaving it out keeps plain /admin links short. */
-export const validateAdminSearch = (search: Record<string, unknown>): { tab?: AdminTab } =>
-  isAdminTab(search.tab) && search.tab !== 'overview' ? { tab: search.tab } : {}
+/**
+ * The overview is the default and stays out of the address. An unknown value needs the explicit `undefined`:
+ * the router merges this over the raw search, so a missing key would let it through.
+ */
+export const validateAdminSearch = (search: Record<string, unknown>): { tab?: AdminTab | undefined } => ({
+  tab: isAdminTab(search.tab) && search.tab !== 'overview' ? search.tab : undefined,
+})

@@ -86,4 +86,18 @@ export const start = {
       'This browser already has a plan. The new plan replaces it, including all grades you entered. Export the old plan first if you want to keep it.',
     confirm: 'Replace',
   },
+  replaceLinked: {
+    title: 'Open a new plan?',
+    description:
+      'Your previous plan stays saved in your account, including your grades. The new plan opens in this browser. It is saved to your account as a separate plan as long as there is room for it.',
+    confirm: 'Open the new plan',
+  },
+  replaceUnreadable: {
+    title: 'Replace the unreadable plan?',
+    description:
+      'Your saved plan couldn’t be read. The new plan takes its place. Download the old data first if you want to keep it.',
+    confirm: 'Open the new plan',
+  },
+  openFailed:
+    'That didn’t work because your account can’t be reached right now. Your previous plan is unchanged. Check your internet connection and try again.',
 } satisfies Messages<typeof de>

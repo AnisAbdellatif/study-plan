@@ -500,9 +500,12 @@ describe('admin dashboard', () => {
       id: 'u1',
       email: 'studi@example.org',
       emailVerified: false,
+      role: 'user',
       createdAt: '2026-09-01T10:00:00Z',
       lastActiveAt: null,
       plans: 1,
+      planLimit: null,
+      unlimitedChat: false,
       activeShares: 1,
       reminders: false,
     },
@@ -510,9 +513,12 @@ describe('admin dashboard', () => {
       id: 'u0',
       email: 'admin@example.org',
       emailVerified: true,
+      role: 'admin',
       createdAt: '2026-08-01T10:00:00Z',
       lastActiveAt: '2026-09-12T10:00:00Z',
       plans: 1,
+      planLimit: null,
+      unlimitedChat: false,
       activeShares: 0,
       reminders: true,
     },
@@ -521,7 +527,7 @@ describe('admin dashboard', () => {
   it('shows numbers and accounts, and runs an action after confirming', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
-      if (url === '/api/admin/me') return respond({ email: 'admin@example.org' })
+      if (url === '/api/admin/me') return respond({ email: 'admin@example.org', role: 'admin' })
       if (url === '/api/admin/stats') return respond(stats)
       if (url.startsWith('/api/admin/users?q=')) return respond({ users })
       if (url === '/api/admin/audit') return respond({ entries: [] })

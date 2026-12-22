@@ -58,6 +58,7 @@ describe('contact page', () => {
     expect(
       screen.getByText('Wir melden uns so bald wie möglich unter erika@example.org.'),
     ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Kontakt' })).toHaveFocus()
     expect(posted).toEqual([
       {
         name: 'Erika',
@@ -81,6 +82,17 @@ describe('contact page', () => {
       'Du hast gerade mehrere Nachrichten geschickt.',
     )
     expect(screen.getByLabelText('Nachricht')).toHaveValue('Noch eine Frage zum Planer.')
+  })
+
+  it('says what to check when the server rejects the input', async () => {
+    mockApi(() => respond({ error: 'invalid_request' }, 400))
+    const user = renderAt('/contact')
+    await user.type(await screen.findByLabelText('Deine E-Mail-Adresse'), 'erika@example.org')
+    await user.type(screen.getByLabelText('Betreff'), '   ')
+    await user.type(screen.getByLabelText('Nachricht'), 'Hallo     ')
+    await user.click(screen.getByRole('button', { name: 'Nachricht senden' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Bitte prüfe deine Angaben')
   })
 
   it('links the privacy policy section about the form', async () => {

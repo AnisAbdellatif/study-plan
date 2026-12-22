@@ -60,7 +60,7 @@ export function ChatUsageSection() {
         <Button
           size="sm"
           variant="ghost"
-          loading={refreshing}
+          loading={refreshing || usage === 'loading'}
           onClick={async () => {
             setRefreshing(true)
             await load()
@@ -129,8 +129,15 @@ function UsageReport({ usage }: { usage: AdminChatUsage }) {
       </div>
 
       {usage.models.length > 0 ? (
-        <div className={`${cardClass} overflow-x-auto`}>
-          <h3 className="font-semibold">{t('chatUsage.modelsHeading')}</h3>
+        <section
+          aria-labelledby="admin-chat-models"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users scroll the wide table with the arrow keys
+          tabIndex={0}
+          className={`${cardClass} overflow-x-auto focus-visible:outline-2 focus-visible:outline-indigo-500`}
+        >
+          <h3 id="admin-chat-models" className="font-semibold">
+            {t('chatUsage.modelsHeading')}
+          </h3>
           <table className="mt-2 w-full text-left tabular-nums">
             <thead className={mutedClass}>
               <tr>
@@ -155,7 +162,7 @@ function UsageReport({ usage }: { usage: AdminChatUsage }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </section>
       ) : null}
 
       <Credits usage={usage} />
@@ -191,6 +198,7 @@ function DailyChart({
               title={t('chatUsage.barTitle', {
                 day: format.day(day.day),
                 tokens: format.number(value),
+                count: day.questions,
                 questions: format.number(day.questions),
               })}
               className="flex-1 rounded-t-sm bg-indigo-500 dark:bg-indigo-400"
@@ -205,6 +213,31 @@ function DailyChart({
           <span>{format.day(last.day)}</span>
         </div>
       ) : null}
+      <details className="mt-3">
+        <summary className="w-fit cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500">
+          {t('chatUsage.dailyTable')}
+        </summary>
+        <table className="mt-2 w-full max-w-md text-left tabular-nums">
+          <thead className={mutedClass}>
+            <tr>
+              <th className="py-1 pr-4 font-medium">{t('chatUsage.columns.day')}</th>
+              <th className="py-1 pr-4 text-right font-medium">{t('chatUsage.columns.questions')}</th>
+              <th className="py-1 text-right font-medium">{t('chatUsage.columns.tokens')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {usage.days.map((day) => (
+              <tr key={day.day} className="border-t border-zinc-200 dark:border-zinc-800">
+                <th scope="row" className="py-1 pr-4 font-normal">
+                  {format.day(day.day)}
+                </th>
+                <td className="py-1 pr-4 text-right">{format.number(day.questions)}</td>
+                <td className="py-1 text-right">{format.number(tokens(day))}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
     </>
   )
 }
