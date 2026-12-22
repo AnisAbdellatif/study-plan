@@ -403,6 +403,7 @@ export interface GradeDialogProps {
 export function GradeDialog({ module, plan, onSave, onClose }: GradeDialogProps) {
   return (
     <Dialog
+      disablePointerDismissal
       open={module !== null}
       onOpenChange={(open) => {
         if (!open) onClose()

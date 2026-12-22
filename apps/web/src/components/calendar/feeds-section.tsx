@@ -426,6 +426,7 @@ function FeedDialog({
 
   return (
     <Dialog
+      disablePointerDismissal
       open
       onOpenChange={(open) => {
         if (!open) onClose()

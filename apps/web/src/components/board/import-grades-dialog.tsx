@@ -106,6 +106,7 @@ export function ImportGradesDialog({
 
   return (
     <Dialog
+      disablePointerDismissal
       size="lg"
       open={open}
       onOpenChange={(next) => {

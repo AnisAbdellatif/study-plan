@@ -516,6 +516,7 @@ function AssignSubjectDialog({
 
   return (
     <Dialog
+      disablePointerDismissal
       open
       onOpenChange={(open) => {
         if (!open) onClose()

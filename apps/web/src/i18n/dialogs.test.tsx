@@ -138,7 +138,7 @@ describe('dialogs in English', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Import failed' })
     expect(dialog).toHaveTextContent('This file isn’t an export from this Study Planner.')
-    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument()
+    expect(within(dialog).getAllByRole('button', { name: 'Close' })).toHaveLength(2)
   })
 
   it('asks in English before an import replaces the current plan', async () => {

@@ -144,6 +144,6 @@ describe('module details dialog', () => {
     expect(within(dialog).getByRole('heading', { name: 'Key facts' })).toBeInTheDocument()
     expect(row(dialog, 'Lecturers')).toHaveTextContent('Prof. Dr. Ada Lovelace')
     expect(row(dialog, 'Workload')).toHaveTextContent('Total: 150 h')
-    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument()
+    expect(within(dialog).getAllByRole('button', { name: 'Close' })).toHaveLength(2)
   })
 })
