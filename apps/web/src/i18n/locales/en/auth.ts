@@ -23,6 +23,8 @@ export const auth = {
   },
   signIn: {
     verified: 'Your email address is confirmed. Sign in with your password.',
+    verificationFailed:
+      'This confirmation link is invalid or has expired. Sign in: if your address isn’t confirmed yet, you can then have a new link sent to you.',
     title: 'Sign in',
     intro: 'With an account, your plan is available on all your devices, not just in this browser.',
     verificationResent: 'We’ve sent you a new confirmation email.',
@@ -44,7 +46,7 @@ export const auth = {
     haveAccount: 'Already have an account? Sign in',
     checkTitle: 'Confirm your email address',
     checkText:
-      'We’ve sent an email to <strong>{{email}}</strong>. Open the link in it to activate your account and sign in. The link is valid for one hour.',
+      'We’ve sent an email to <strong>{{email}}</strong>. Open the link in it to activate your account, then sign in with your password. The link is valid for one hour.',
     resent: 'We’ve sent you the email again.',
     resend: 'Resend email',
   },
@@ -96,6 +98,7 @@ export const auth = {
   account: {
     loadingTitle: 'Account',
     title: 'Your account',
+    unreachable: 'Your account can’t be reached right now. Check your internet connection and try again.',
     adminLink: 'Admin Dashboard',
     backToPlan: 'Back to your plan',
     backHome: 'Go to the home page',
@@ -124,6 +127,10 @@ export const auth = {
       loadError: "Your plans couldn't be loaded.",
       empty: 'No plan in your account yet.',
       open: 'open in this browser',
+      openAction: 'Open',
+      openLabel: 'Open {{name}}',
+      openError:
+        'The plan couldn’t be opened. Check your internet connection and whether the plan in this browser is already saved to your account.',
       updated: 'Changed {{time}}',
       delete: 'Delete…',
       deleteLabel: 'Delete {{name}}',
@@ -136,7 +143,7 @@ export const auth = {
     data: {
       title: 'Your data',
       intro:
-        'Download everything stored in your account: your email address, plans with grades, and active sign-ins.',
+        'Download everything stored in your account: your email address, plans, and active sign-ins. Grades are readable where this device can decrypt them; otherwise the file contains them encrypted.',
       exportError: 'The download didn’t work. Please try again.',
       exportFilename: 'study-planner-data.json',
       download: 'Download data (JSON)',
@@ -162,6 +169,15 @@ export const auth = {
     manageAccount: 'Manage account',
     calendar: 'Timetable calendar',
     signOut: 'Sign out',
+    unreachable: 'Account unreachable. Try again',
+  },
+  signOut: {
+    unsavedTitle: 'Sign out and remove data that isn’t saved?',
+    unsavedText:
+      'This browser holds something that isn’t saved to your account: a plan, recent changes, or the backup of a plan that can’t be read. Signing out removes it from here for good. Export it first if you want to keep it.',
+    unsavedConfirm: 'Sign out anyway',
+    failedTitle: 'Signing out failed',
+    failedText: 'You’re still signed in, and your plan is still in this browser.',
   },
   sync: {
     browserOnly: 'Only saved in this browser',
@@ -189,7 +205,25 @@ export const auth = {
       discardTitle: 'Continue without the saved grades?',
       discardText:
         'Your plan loads without grades and target average and is saved to your account that way. The encrypted grades are then lost for good.',
+      discardReplaces:
+        '“{{name}}” in this browser is replaced by the plan from your account, including the grades in it.',
       discardConfirm: 'Continue without grades',
+    },
+    foreignPlan: {
+      title: 'Another account’s plan in this browser',
+      text: 'This browser still holds a plan from another account, with changes that aren’t saved there. Sign out and sign in with the other account to save them, or remove the plan.',
+      discard: 'Remove plan…',
+      discardTitle: 'Remove the other account’s plan?',
+      discardText:
+        'The unsaved changes are then lost for good. What is already saved to the other account stays there.',
+      discardConfirm: 'Remove for good',
+    },
+    sessionEnded: {
+      text: 'You’re no longer signed in. This plan has changes that aren’t saved to your account yet. Sign in again to save them.',
+      remove: 'Remove from this browser…',
+      removeTitle: 'Remove “{{name}}” from this browser?',
+      removeText: 'The unsaved changes are then lost for good. The last saved version stays in your account.',
+      removeConfirm: 'Remove',
     },
     choosePlan: {
       title: 'Which plan do you want to keep?',

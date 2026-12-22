@@ -34,6 +34,8 @@ import {
 } from './ui/menu.tsx'
 import { useExportPlan } from './use-export-plan.ts'
 
+type HeaderDialog = 'importGrades' | 'share' | 'startTerm' | 'restore' | 'delete'
+
 export function AppHeader({ plan }: { plan: Plan }) {
   const { t, i18n } = useTranslation(['board', 'common', 'dialogs'])
   const themeChoice = useThemeChoice()
@@ -43,23 +45,41 @@ export function AppHeader({ plan }: { plan: Plan }) {
   const navigate = useNavigate()
   const announce = useAnnounce()
   const exportPlan = useExportPlan()
-  const { sync, user } = useAccountSync()
-  const [confirmDelete, setConfirmDelete] = useState(false)
-  const [restoreOpen, setRestoreOpen] = useState(false)
+  const { sync, sessionPending, sessionFailed } = useAccountSync()
+  /** The open dialog and the plan it is about. It closes when another tab opens a different plan here. */
+  const [dialog, setDialog] = useState<{
+    kind: HeaderDialog
+    planId: string
+    accountPlanId: string | null
+  } | null>(null)
   const [clearResults, setClearResults] = useState(false)
-  const [importOpen, setImportOpen] = useState(false)
-  const [shareOpen, setShareOpen] = useState(false)
-  const [startTermOpen, setStartTermOpen] = useState(false)
+  const [deleteFailed, setDeleteFailed] = useState(false)
+
+  const openDialog = (kind: HeaderDialog) =>
+    setDialog({ kind, planId: plan.id, accountPlanId: sync.linkedPlanId() })
+  const dialogProps = (kind: HeaderDialog) => ({
+    open: dialog?.kind === kind && dialog.planId === plan.id,
+    onOpenChange: (open: boolean) => (open ? openDialog(kind) : setDialog(null)),
+  })
+  const accountPlanId = dialog?.accountPlanId ?? null
 
   /** Deletes the plan here and in the account. Another account plan takes its place when there is one. */
   const deletePlan = async () => {
     const name = plan.name
-    const next = user ? await sync.deleteCurrentPlan() : null
-    if (next !== null) {
-      announce(t('header.deleteDoneOpened', { name, next: store.getState().plan?.name ?? '' }))
-      return
+    setDeleteFailed(false)
+    if (accountPlanId !== null) {
+      const result = await sync.deleteCurrentPlan(accountPlanId)
+      if (result.status === 'failed') return setDeleteFailed(true)
+      if (result.nextId !== null) {
+        announce(t('header.deleteDoneOpened', { name, next: store.getState().plan?.name ?? '' }))
+        return
+      }
+    } else if ((sessionPending || sessionFailed) && sync.linkedUserId() !== null) {
+      // The plan is in an account that can't be reached; removing only this copy would look like deleting it.
+      return setDeleteFailed(true)
+    } else {
+      store.replacePlan(null)
     }
-    store.replacePlan(null)
     await navigate({ to: '/start' })
     announce(t('header.deleteDone', { name }))
   }
@@ -80,16 +100,17 @@ export function AppHeader({ plan }: { plan: Plan }) {
             <LanguageMenu />
             <ThemeToggle />
           </span>
-          <AdminButton labelClassName="sr-only sm:not-sr-only" />
+          {/* The labels of the wider controls only fit next to each other on large screens. */}
+          <AdminButton labelClassName="sr-only lg:not-sr-only" />
           <AccountButton />
           <span className="hidden sm:contents">
-            <Button onClick={() => exportPlan(plan)}>
+            <Button title={t('header.export')} onClick={() => exportPlan(plan)}>
               <Download aria-hidden className="size-4" />
-              {t('header.export')}
+              <span className="sr-only lg:not-sr-only">{t('header.export')}</span>
             </Button>
-            <Button onClick={importer.open}>
+            <Button title={t('dialogs:importPlan.label')} onClick={importer.open}>
               <Upload aria-hidden className="size-4" />
-              {t('dialogs:importPlan.label')}
+              <span className="sr-only lg:not-sr-only">{t('dialogs:importPlan.label')}</span>
             </Button>
           </span>
           <MenuRoot>
@@ -108,23 +129,23 @@ export function AppHeader({ plan }: { plan: Plan }) {
                 </MenuItem>
                 <MenuSeparator />
               </div>
-              <MenuItem onClick={() => setImportOpen(true)}>{t('header.importGrades')}</MenuItem>
-              <MenuItem onClick={() => setShareOpen(true)}>{t('header.sharePlan')}</MenuItem>
+              <MenuItem onClick={() => openDialog('importGrades')}>{t('header.importGrades')}</MenuItem>
+              <MenuItem onClick={() => openDialog('share')}>{t('header.sharePlan')}</MenuItem>
               <MenuItem onClick={() => void navigate({ to: '/print' })}>{t('header.print')}</MenuItem>
               <MenuItem onClick={() => void navigate({ to: '/plan/update' })}>
                 {t('header.updateProgramme')}
               </MenuItem>
-              <MenuItem onClick={() => setStartTermOpen(true)}>{t('header.changeStartTerm')}</MenuItem>
+              <MenuItem onClick={() => openDialog('startTerm')}>{t('header.changeStartTerm')}</MenuItem>
               <MenuSeparator />
               <MenuItem
                 onClick={() => {
                   setClearResults(false)
-                  setRestoreOpen(true)
+                  openDialog('restore')
                 }}
               >
                 {t('header.restoreDefault')}
               </MenuItem>
-              <MenuItem className="text-red-700 dark:text-red-400" onClick={() => setConfirmDelete(true)}>
+              <MenuItem className="text-red-700 dark:text-red-400" onClick={() => openDialog('delete')}>
                 {t('header.deletePlan')}
               </MenuItem>
               <div className="sm:hidden">
@@ -179,26 +200,30 @@ export function AppHeader({ plan }: { plan: Plan }) {
           <PlanSwitcher plan={plan} />
         </div>
       </div>
+      {deleteFailed ? (
+        <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+          {t('plans.deleteError')}
+        </p>
+      ) : null}
       <div
         aria-hidden
         className="h-px bg-linear-to-r from-indigo-500/60 via-sky-400/40 to-transparent print:hidden dark:from-indigo-400/60 dark:via-sky-400/30"
       />
       {importer.element}
-      <ImportGradesDialog plan={plan} open={importOpen} onOpenChange={setImportOpen} />
-      <ShareDialog open={shareOpen} onOpenChange={setShareOpen} />
+      <ImportGradesDialog key={`grades-${plan.id}`} plan={plan} {...dialogProps('importGrades')} />
+      <ShareDialog key={`share-${plan.id}`} {...dialogProps('share')} />
       <StartTermDialog
-        open={startTermOpen}
-        onOpenChange={setStartTermOpen}
+        key={`term-${plan.id}`}
+        {...dialogProps('startTerm')}
         plan={plan}
         onSave={(term) => {
           store.updatePlan((current) => setStartTerm(current, term))
-          setStartTermOpen(false)
+          setDialog(null)
           announce(t('startTerm.changed', { term: formatTerm(term, currentLocale()) }))
         }}
       />
       <ConfirmDialog
-        open={restoreOpen}
-        onOpenChange={setRestoreOpen}
+        {...dialogProps('restore')}
         title={t('header.restoreDefaultTitle')}
         description={t('header.restoreDefaultDescription')}
         confirmLabel={t('header.restoreDefaultConfirm')}
@@ -219,10 +244,11 @@ export function AppHeader({ plan }: { plan: Plan }) {
         </label>
       </ConfirmDialog>
       <ConfirmDialog
-        open={confirmDelete}
-        onOpenChange={setConfirmDelete}
-        title={t('header.deleteTitle')}
-        description={t(user ? 'header.deleteDescriptionAccount' : 'header.deleteDescription')}
+        {...dialogProps('delete')}
+        title={t('plans.deleteTitle', { name: plan.name })}
+        description={t(
+          accountPlanId !== null ? 'header.deleteDescriptionAccount' : 'header.deleteDescription',
+        )}
         confirmLabel={t('header.deleteConfirm')}
         destructive
         onConfirm={() => void deletePlan()}

@@ -86,20 +86,28 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export type SaveResult = { status: 'saved'; plan: PlanSummary } | { status: 'conflict'; current: StoredPlan }
 
+/** Saves run one after another, so a stalled one must end by itself. Long enough for a slow phone connection. */
+const PLAN_TIMEOUT_MS = 60_000
+const planInit = (init: RequestInit = {}): RequestInit => ({
+  ...init,
+  signal: AbortSignal.timeout(PLAN_TIMEOUT_MS),
+})
+
 export const planApi = {
-  list: async (): Promise<PlanSummary[]> => (await request<PlanOverview>('/api/plans')).plans,
-  overview: (): Promise<PlanOverview> => request<PlanOverview>('/api/plans'),
+  list: async (): Promise<PlanSummary[]> => (await request<PlanOverview>('/api/plans', planInit())).plans,
+  overview: (): Promise<PlanOverview> => request<PlanOverview>('/api/plans', planInit()),
   remove: (id: string): Promise<void> =>
-    request<void>(`/api/plans/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  get: (id: string): Promise<StoredPlan> => request<StoredPlan>(`/api/plans/${encodeURIComponent(id)}`),
+    request<void>(`/api/plans/${encodeURIComponent(id)}`, planInit({ method: 'DELETE' })),
+  get: (id: string): Promise<StoredPlan> =>
+    request<StoredPlan>(`/api/plans/${encodeURIComponent(id)}`, planInit()),
   create: (document: GuestDocument): Promise<PlanSummary> =>
-    request<PlanSummary>('/api/plans', { method: 'POST', body: JSON.stringify({ document }) }),
+    request<PlanSummary>('/api/plans', planInit({ method: 'POST', body: JSON.stringify({ document }) })),
   /** Saves only if the server still has `revision`; otherwise returns the newer version from the server. */
   async update(id: string, document: GuestDocument, revision: number): Promise<SaveResult> {
-    const response = await send(`/api/plans/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ document, revision }),
-    })
+    const response = await send(
+      `/api/plans/${encodeURIComponent(id)}`,
+      planInit({ method: 'PUT', body: JSON.stringify({ document, revision }) }),
+    )
     if (response.status === 409) {
       const body = (await response.json()) as { current: StoredPlan }
       return { status: 'conflict', current: body.current }

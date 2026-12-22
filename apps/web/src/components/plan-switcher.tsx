@@ -21,7 +21,7 @@ import {
 import { LoadingText } from './ui/spinner.tsx'
 
 const inputClass =
-  'mt-1 h-10 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
+  'mt-1 h-10 w-full rounded-lg bg-white px-3 text-base ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 sm:text-sm dark:bg-zinc-950 dark:ring-zinc-700'
 
 /**
  * Switches between the plans saved in the account, renames the open one and starts a new one. Signed-in accounts
@@ -36,10 +36,12 @@ export function PlanSwitcher({ plan }: { plan: Plan }) {
   const nameId = useId()
   const [overview, setOverview] = useState<PlanOverview | 'loading' | 'error'>('loading')
   const [switching, setSwitching] = useState(false)
-  const [renaming, setRenaming] = useState(false)
+  /** The local plan the dialog was opened for. It closes when another tab opens a different one. */
+  const [renaming, setRenaming] = useState<string | null>(null)
   const [name, setName] = useState(plan.name)
   /** The plan waiting for the delete confirmation. */
   const [deleting, setDeleting] = useState<PlanSummary | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   if (!user) return null
   const activeId = sync.linkedPlanId()
@@ -57,24 +59,22 @@ export function PlanSwitcher({ plan }: { plan: Plan }) {
 
   const open = async (id: string, planName: string) => {
     setSwitching(true)
-    try {
-      await sync.switchTo(id)
-      announce(t('plans.switched', { name: planName }))
-    } finally {
-      setSwitching(false)
-    }
+    setError(null)
+    const opened = await sync.switchTo(id)
+    setSwitching(false)
+    if (opened) announce(t('plans.switched', { name: planName }))
+    // Missing the password opens its own dialog.
+    else if (!['locked', 'grades_unreadable'].includes(sync.getState().kind)) setError(t('plans.switchError'))
   }
 
   const createNew = async () => {
     setSwitching(true)
-    try {
-      // Pending edits are saved and the plan detached first, so the next plan becomes a new account plan.
-      await sync.startNewPlan()
-      store.replacePlan(null)
-      await navigate({ to: '/start' })
-    } finally {
-      setSwitching(false)
-    }
+    setError(null)
+    // Pending edits are saved and the plan detached first, so the next plan becomes a new account plan.
+    const started = await sync.startNewPlan()
+    setSwitching(false)
+    if (started) await navigate({ to: '/start' })
+    else setError(t('plans.newError'))
   }
 
   /**
@@ -82,21 +82,18 @@ export function PlanSwitcher({ plan }: { plan: Plan }) {
    * browser empty for a new one; any other plan is simply removed from the account.
    */
   const remove = async (target: PlanSummary) => {
-    if (target.id === activeId) {
+    setError(null)
+    if (target.id === sync.linkedPlanId()) {
       setSwitching(true)
-      try {
-        const next = await sync.deleteCurrentPlan()
-        if (next === null) {
-          store.replacePlan(null)
-          await navigate({ to: '/start' })
-          announce(t('header.deleteDone', { name: target.name }))
-        } else {
-          announce(
-            t('header.deleteDoneOpened', { name: target.name, next: store.getState().plan?.name ?? '' }),
-          )
-        }
-      } finally {
-        setSwitching(false)
+      const result = await sync.deleteCurrentPlan(target.id)
+      setSwitching(false)
+      if (result.status === 'failed') {
+        setError(t('plans.deleteError'))
+      } else if (result.nextId === null) {
+        await navigate({ to: '/start' })
+        announce(t('header.deleteDone', { name: target.name }))
+      } else {
+        announce(t('header.deleteDoneOpened', { name: target.name, next: store.getState().plan?.name ?? '' }))
       }
       return
     }
@@ -104,7 +101,7 @@ export function PlanSwitcher({ plan }: { plan: Plan }) {
       await planApi.remove(target.id)
       announce(t('header.deleteDone', { name: target.name }))
     } catch {
-      announce(t('plans.deleteError'))
+      setError(t('plans.deleteError'))
     }
   }
 
@@ -113,7 +110,7 @@ export function PlanSwitcher({ plan }: { plan: Plan }) {
     const next = name.trim()
     if (!next) return
     store.updatePlan((current) => ({ ...current, name: next }))
-    setRenaming(false)
+    setRenaming(null)
     announce(t('plans.renamed', { name: next }))
   }
 
@@ -198,7 +195,7 @@ export function PlanSwitcher({ plan }: { plan: Plan }) {
           <MenuItem
             onClick={() => {
               setName(plan.name)
-              setRenaming(true)
+              setRenaming(plan.id)
             }}
           >
             <Pencil aria-hidden className="size-4" />
@@ -230,7 +227,18 @@ export function PlanSwitcher({ plan }: { plan: Plan }) {
           if (deleting) void remove(deleting)
         }}
       />
-      <Dialog open={renaming} onOpenChange={setRenaming} title={t('plans.renameTitle')}>
+      {error ? (
+        <p role="alert" className="mt-1 max-w-64 text-sm text-red-700 dark:text-red-400">
+          {error}
+        </p>
+      ) : null}
+      <Dialog
+        open={renaming === plan.id}
+        onOpenChange={(open) => {
+          if (!open) setRenaming(null)
+        }}
+        title={t('plans.renameTitle')}
+      >
         <form onSubmit={rename}>
           <label htmlFor={nameId} className="block text-sm font-medium">
             {t('plans.nameLabel')}
@@ -244,7 +252,7 @@ export function PlanSwitcher({ plan }: { plan: Plan }) {
             className={inputClass}
           />
           <div className="mt-4 flex justify-end gap-2">
-            <Button onClick={() => setRenaming(false)}>{t('common:actions.cancel')}</Button>
+            <Button onClick={() => setRenaming(null)}>{t('common:actions.cancel')}</Button>
             <Button type="submit" variant="primary">
               {t('common:actions.save')}
             </Button>
