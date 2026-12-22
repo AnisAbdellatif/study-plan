@@ -45,7 +45,9 @@ vi.mock('../lib/api.ts', async (importOriginal) => {
       list: async () => [...plans.values()],
       overview: async () => ({ plans: [...plans.values()], limit: 4 }),
       get: async (id: string) => plans.get(id),
-      update: async () => {
+      update: async (id: string, _document: unknown, revision: number) => {
+        const current = plans.get(id)
+        if (current && current.revision !== revision) return { status: 'conflict', current }
         throw new ApiError(500, 'unknown')
       },
     },
@@ -136,6 +138,30 @@ describe('dialogs about the account plan', () => {
     )
     await waitFor(() => expect(mocks.signOut).toHaveBeenCalledTimes(1))
     await waitFor(async () => expect(await appGradeKeyring.keys('u1')).toBeNull())
+  })
+})
+
+describe('a change on another device', () => {
+  const conflict = () => {
+    mocks.plans.set('plan-a', {
+      id: 'plan-a',
+      name: 'Vom Handy',
+      revision: 2,
+      updatedAt: '2026-09-13T12:00:00.000Z',
+      document: createGuestDocument({ ...plan('Vom Handy'), updatedAt: '2026-09-13T12:00:00.000Z' }),
+    })
+    window.localStorage.setItem(LINK_KEY, link('u1', ''))
+  }
+  const name = 'Dieser Plan wurde auf einem anderen Gerät geändert'
+
+  it('asks which version to keep and loads the other one', async () => {
+    conflict()
+    const { user, store } = renderApp('/', plan('Offline bearbeitet'))
+    const dialog = await screen.findByRole('dialog', { name })
+    expect(store.getState().plan?.name).toBe('Offline bearbeitet')
+    await user.click(within(dialog).getByRole('button', { name: 'Version aus dem Konto laden' }))
+    await waitFor(() => expect(store.getState().plan?.name).toBe('Vom Handy'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 })
 

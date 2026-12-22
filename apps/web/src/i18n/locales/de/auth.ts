@@ -225,7 +225,7 @@ export const auth = {
       remove: 'Aus diesem Browser entfernen…',
       removeTitle: '„{{name}}“ aus diesem Browser entfernen?',
       removeText:
-        'Die nicht gespeicherten Änderungen sind danach endgültig verloren. Der zuletzt gespeicherte Stand bleibt im Konto.',
+        'Was noch nicht im Konto gespeichert ist, ist danach endgültig verloren. Was dort schon gespeichert ist, bleibt.',
       removeConfirm: 'Entfernen',
     },
     choosePlan: {
@@ -236,13 +236,20 @@ export const auth = {
       keepBrowser: 'Plan aus diesem Browser behalten',
       loadAccount: 'Plan aus dem Konto laden',
     },
+    chooseVersion: {
+      title: 'Dieser Plan wurde auf einem anderen Gerät geändert',
+      description:
+        'In deinem Konto liegt eine neuere Version von „{{remote}}“, gespeichert am {{time}}. „{{local}}“ in diesem Browser hat Änderungen, die noch nicht im Konto sind. Welche Version möchtest du behalten? Die andere wird ersetzt.',
+      keepBrowser: 'Version aus diesem Browser behalten',
+      loadAccount: 'Version aus dem Konto laden',
+    },
     banner: {
       upload: 'Im Konto sichern',
       errorText:
         'Dein Plan konnte gerade nicht im Konto gespeichert werden. Die Änderungen bleiben in diesem Browser.',
       retry: 'Erneut versuchen',
       remoteNewerText:
-        'Dein Plan wurde inzwischen auf einem anderen Gerät geändert. Die neuere Version aus dem Konto ist geladen, deine letzte Änderung hier wurde nicht übernommen.',
+        'Dein Plan wurde inzwischen auf einem anderen Gerät geändert. Die neuere Version aus dem Konto ist jetzt geladen.',
       dismiss: 'Verstanden',
     },
   },

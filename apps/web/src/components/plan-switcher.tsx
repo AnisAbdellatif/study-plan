@@ -57,14 +57,16 @@ export function PlanSwitcher({ plan }: { plan: Plan }) {
       .catch(() => setOverview('error'))
   }
 
+  /** A missing password and a change on another device open their own dialogs. */
+  const hasOwnDialog = () => ['choose', 'locked', 'grades_unreadable'].includes(sync.getState().kind)
+
   const open = async (id: string, planName: string) => {
     setSwitching(true)
     setError(null)
     const opened = await sync.switchTo(id)
     setSwitching(false)
     if (opened) announce(t('plans.switched', { name: planName }))
-    // Missing the password opens its own dialog.
-    else if (!['locked', 'grades_unreadable'].includes(sync.getState().kind)) setError(t('plans.switchError'))
+    else if (!hasOwnDialog()) setError(t('plans.switchError'))
   }
 
   const createNew = async () => {
@@ -74,7 +76,7 @@ export function PlanSwitcher({ plan }: { plan: Plan }) {
     const started = await sync.startNewPlan()
     setSwitching(false)
     if (started) await navigate({ to: '/start' })
-    else setError(t('plans.newError'))
+    else if (!hasOwnDialog()) setError(t('plans.newError'))
   }
 
   /**

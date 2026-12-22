@@ -12,6 +12,7 @@ import { PlanSwitcher } from './plan-switcher.tsx'
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(async () => {}),
   linkedPlanId: 'plan-a',
+  syncKind: 'synced',
   deleteCurrentPlan: vi.fn(async (): Promise<DeleteResult> => ({ status: 'deleted', nextId: null })),
   switchTo: vi.fn(async () => true),
   startNewPlan: vi.fn(async () => true),
@@ -31,7 +32,7 @@ vi.mock('./account-sync.tsx', async (importOriginal) => ({
     sessionPending: false,
     sync: {
       linkedPlanId: () => mocks.linkedPlanId,
-      getState: () => ({ kind: 'synced' }),
+      getState: () => ({ kind: mocks.syncKind }),
       deleteCurrentPlan: mocks.deleteCurrentPlan,
       switchTo: mocks.switchTo,
       startNewPlan: mocks.startNewPlan,
@@ -85,6 +86,7 @@ function renderSwitcher() {
 beforeEach(async () => {
   await i18n.changeLanguage('de')
   mocks.linkedPlanId = 'plan-a'
+  mocks.syncKind = 'synced'
   for (const mock of Object.values(mocks)) if (typeof mock !== 'string') mock.mockClear()
 })
 
@@ -151,6 +153,20 @@ describe('failures in the plan switcher', () => {
     await user.click(screen.getByRole('menuitem', { name: /^Zweitstudium\s*Geändert/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Der Plan ließ sich nicht öffnen')
     expect(screen.queryByText('Zweitstudium geöffnet')).not.toBeInTheDocument()
+  })
+
+  it('leaves a conflict that came up while saving to its own dialog', async () => {
+    const { user } = renderSwitcher()
+    mocks.syncKind = 'choose'
+    mocks.switchTo.mockResolvedValueOnce(false)
+    mocks.startNewPlan.mockResolvedValueOnce(false)
+    await openMenu(user)
+    await user.click(screen.getByRole('menuitem', { name: /^Zweitstudium\s*Geändert/ }))
+    await waitFor(() => expect(plan()).toBeEnabled())
+    await openMenu(user)
+    await user.click(screen.getByRole('menuitem', { name: 'Neuer Plan' }))
+    await waitFor(() => expect(plan()).toBeEnabled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('stays on the plan when starting a new one fails', async () => {

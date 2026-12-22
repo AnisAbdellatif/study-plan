@@ -222,7 +222,8 @@ export const auth = {
       text: 'You’re no longer signed in. This plan has changes that aren’t saved to your account yet. Sign in again to save them.',
       remove: 'Remove from this browser…',
       removeTitle: 'Remove “{{name}}” from this browser?',
-      removeText: 'The unsaved changes are then lost for good. The last saved version stays in your account.',
+      removeText:
+        'Whatever isn’t saved to your account yet is then lost for good. What is already saved there stays.',
       removeConfirm: 'Remove',
     },
     choosePlan: {
@@ -233,12 +234,19 @@ export const auth = {
       keepBrowser: 'Keep the plan from this browser',
       loadAccount: 'Load the plan from your account',
     },
+    chooseVersion: {
+      title: 'This plan was changed on another device',
+      description:
+        'Your account has a newer version of “{{remote}}”, saved on {{time}}. “{{local}}” in this browser has changes that aren’t in your account yet. Which version do you want to keep? The other one will be replaced.',
+      keepBrowser: 'Keep the version from this browser',
+      loadAccount: 'Load the version from your account',
+    },
     banner: {
       upload: 'Save to account',
       errorText: 'Your plan couldn’t be saved to your account just now. Your changes stay in this browser.',
       retry: 'Try again',
       remoteNewerText:
-        'Your plan was changed on another device in the meantime. The newer version from your account is loaded, so your last change here wasn’t kept.',
+        'Your plan was changed on another device in the meantime. The newer version from your account is now loaded.',
       dismiss: 'Got it',
     },
   },

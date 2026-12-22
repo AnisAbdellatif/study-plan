@@ -94,12 +94,14 @@ function ChoosePlanDialog({ sync, state }: { sync: PlanSync; state: SyncState })
   const { plan } = useGuestState()
   const [busy, setBusy] = useState(false)
   if (state.kind !== 'choose') return null
+  // The same plan was changed on another device, or the account and this browser hold two different ones.
+  const text = sync.linkedPlanId() === state.remote.id ? 'sync.chooseVersion' : 'sync.choosePlan'
   return (
     <Dialog
       open
       onOpenChange={() => {}}
-      title={t('sync.choosePlan.title')}
-      description={t('sync.choosePlan.description', {
+      title={t(`${text}.title`)}
+      description={t(`${text}.description`, {
         remote: state.remote.name,
         time: formatDateTime(state.remote.updatedAt),
         local: plan?.name ?? t('sync.choosePlan.fallbackName'),
@@ -114,7 +116,7 @@ function ChoosePlanDialog({ sync, state }: { sync: PlanSync; state: SyncState })
             setBusy(false)
           }}
         >
-          {t('sync.choosePlan.keepBrowser')}
+          {t(`${text}.keepBrowser`)}
         </Button>
         <Button
           variant="primary"
@@ -125,7 +127,7 @@ function ChoosePlanDialog({ sync, state }: { sync: PlanSync; state: SyncState })
             setBusy(false)
           }}
         >
-          {t('sync.choosePlan.loadAccount')}
+          {t(`${text}.loadAccount`)}
         </Button>
       </div>
       <PagesWithoutPlan />

@@ -370,9 +370,7 @@ export function ForgotPasswordPage() {
     setError(null)
     const result = await authResult(authClient.requestPasswordReset({ email, redirectTo: '/reset-password' }))
     setPending(false)
-    // Only rate limiting and a request that never arrived are reported. Everything else gets the same answer, even
-    // a server error, which could come from sending the mail and so reveal that the account exists.
-    if (result.error?.status === 429 || result.error?.code === 'NETWORK_ERROR') setError(result.error)
+    if (result.error) setError(result.error)
     else setDone(true)
   }
 
@@ -643,8 +641,9 @@ function AccountPlans() {
     setDeleteError(false)
     const opened = await sync.switchTo(target.id)
     setBusyId(null)
-    // The password dialog for the plan's grades waits on the other pages.
-    if (opened || ['locked', 'grades_unreadable'].includes(sync.getState().kind)) await navigate({ to: '/' })
+    // The dialogs for the password and for a change on another device wait on the other pages.
+    if (opened || ['choose', 'locked', 'grades_unreadable'].includes(sync.getState().kind))
+      await navigate({ to: '/' })
     else setOpenError(true)
   }
 
@@ -707,6 +706,7 @@ function AccountPlans() {
                         size="sm"
                         variant="ghost"
                         loading={busyId === item.id}
+                        disabled={busyId !== null}
                         aria-label={t('account.plans.openLabel', { name: item.name })}
                         onClick={() => void open(item)}
                       >
@@ -716,7 +716,7 @@ function AccountPlans() {
                         size="sm"
                         variant="ghost"
                         className="text-red-700 dark:text-red-400"
-                        disabled={busyId === item.id}
+                        disabled={busyId !== null}
                         aria-label={t('account.plans.deleteLabel', { name: item.name })}
                         onClick={() => setDeleting(item)}
                       >
@@ -867,7 +867,9 @@ export function AccountPage() {
       return
     }
     // The plan stays in this browser, as the text above the button promises, but belongs to no account any more.
-    sync.stop()
+    // Another account's hidden plan stays that account's.
+    if (sync.getState().kind === 'foreign_plan') sync.endSession()
+    else sync.stop()
     void appGradeKeyring.forget(user.id).catch(() => undefined)
     void navigate({ to: '/' })
   }

@@ -13,7 +13,9 @@ import { examplePreset } from '../test/fixtures.ts'
 
 const mocks = vi.hoisted(() => ({
   signedIn: false,
+  syncKind: 'synced',
   stop: vi.fn(),
+  endSession: vi.fn(),
   switchTo: vi.fn(async () => true),
 }))
 
@@ -25,9 +27,10 @@ vi.mock('../components/account-sync.tsx', async (importOriginal) => ({
     sessionPending: false,
     sync: {
       stop: mocks.stop,
+      endSession: mocks.endSession,
       switchTo: mocks.switchTo,
       linkedPlanId: () => 'plan-a',
-      getState: () => ({ kind: 'synced' }),
+      getState: () => ({ kind: mocks.syncKind }),
     },
   }),
 }))
@@ -69,6 +72,7 @@ function renderAt(path: string) {
 
 beforeEach(() => {
   mocks.signedIn = false
+  mocks.syncKind = 'synced'
   vi.clearAllMocks()
   answers = {
     'GET /api/plans': () =>
@@ -122,10 +126,13 @@ describe('sign-in page', () => {
 })
 
 describe('forgot password page', () => {
-  it('reports a request that never arrived, but not a server error, which could reveal an account', async () => {
+  it.each([
+    ['a request that never arrived', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a server error', () => Promise.resolve({ data: null, error: { status: 500 } })],
+  ])('reports %s', async (_case, answer) => {
     vi.mocked(authClient.requestPasswordReset)
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      .mockResolvedValueOnce({ data: null, error: { status: 500 } } as never)
+      .mockImplementationOnce(answer as never)
+      .mockResolvedValueOnce({ data: { status: true }, error: null } as never)
     const { user } = renderAt('/forgot-password')
     await user.type(await screen.findByLabelText('E-Mail-Adresse'), 'studi@example.org')
     const submit = screen.getByRole('button', { name: 'Link anfordern' })
@@ -166,6 +173,18 @@ describe('account page', () => {
     await waitFor(async () => expect(await appGradeKeyring.keys('u1')).toBeNull())
   })
 
+  it('leaves another account’s hidden plan with its owner when the account is deleted', async () => {
+    mocks.syncKind = 'foreign_plan'
+    vi.mocked(authClient.deleteUser).mockResolvedValueOnce({ data: {}, error: null } as never)
+    const { user, router } = renderAt('/account')
+    await user.type(await screen.findByLabelText('Passwort zur Bestätigung'), 'richtig-langes-passwort')
+    await user.click(screen.getByRole('button', { name: 'Konto löschen…' }))
+    await user.click(await screen.findByRole('button', { name: 'Endgültig löschen' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    expect(mocks.endSession).toHaveBeenCalled()
+    expect(mocks.stop).not.toHaveBeenCalled()
+  })
+
   it('keeps the reminder checkbox when saving it fails, and loads it again after an error', async () => {
     let settings = () => json({ error: 'unknown' }, 500)
     answers['GET /api/account/notifications'] = () => settings()
@@ -196,6 +215,26 @@ describe('account page', () => {
     await user.click(section.getByRole('button', { name: 'Zweitstudium öffnen' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/'))
     expect(mocks.switchTo).toHaveBeenCalledWith('plan-b')
+  })
+
+  it('opens one plan at a time, and shows a conflict that came up while saving the open one', async () => {
+    const overview = answers['GET /api/plans'] as () => Response
+    const { plans } = (await overview().json()) as { plans: object[] }
+    answers['GET /api/plans'] = () =>
+      json({ plans: [...plans, { ...plans[1], id: 'plan-c', name: 'Dritter Plan' }], limit: 4 })
+    let answer = (_opened: boolean) => {}
+    mocks.switchTo.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+    )
+    const { user, router } = renderAt('/account')
+    await user.click(await screen.findByRole('button', { name: 'Zweitstudium öffnen' }))
+    expect(screen.getByRole('button', { name: 'Dritter Plan öffnen' })).toBeDisabled()
+    mocks.syncKind = 'choose'
+    answer(false)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
   })
 
   it('downloads readable grades where this device can decrypt them', async () => {
