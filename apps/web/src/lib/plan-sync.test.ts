@@ -759,13 +759,17 @@ describe('PlanSync never loses edits', () => {
     const secondStore = createGuestStore(storage, () => new Date(nextTime()))
     const second = new PlanSync({ store: secondStore, api, grades: sealer(), storage, debounceMs: 0 })
     await second.start('user-1')
-    const update = vi.spyOn(api, 'update')
+    // Slow enough that the other tab's turn comes before the answer.
+    const answer = api.update
+    const update = vi.spyOn(api, 'update').mockImplementation(async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return answer(...args)
+    })
 
     store.updatePlan(rename('Aus Tab A'))
     // What the storage event does in the other tab.
     secondStore.reload()
-    await settle()
-    await settle()
+    await new Promise((resolve) => setTimeout(resolve, 80))
     expect(update).toHaveBeenCalledTimes(1)
     expect(second.getState()).not.toHaveProperty('notice')
     expect(api.plans.get(open)?.name).toBe('Aus Tab A')
