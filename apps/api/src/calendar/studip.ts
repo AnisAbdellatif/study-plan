@@ -22,7 +22,7 @@ const PART_PREFIX =
   /^(?:übung(?:en)?|uebung(?:en)?|hörsaalübung|saalübung|gruppenübung|großübung|globalübung|tutorium|tutorien|tutorial|exercises?|praktikum|labor)(?=[\s:.–-]|$)(?:\s+(?:zu(?:r|m| den| der)?|für|in|for|to|on|of)\s+(?:vorlesung\s+)?|[\s:.–-]*)/i
 /** "Gruppe 3", "(Gruppe A)", "- Gr. 2" and the like at the end of a title, but not "Lie-Gruppen". */
 const GROUP_SUFFIX =
-  /(?:\s*[-–,(]\s*|\s+)(?:(?:gruppe|group)(?:\s+[\w.]{1,4}|\d[\w.]{0,3})|gr\.\s*[\w.]{1,4})\)?\s*$/i
+  /(?:\s*[-–,(]\s*|\s+)(?:(?:(?:übungs|klein|tutoriums)?gruppe|group)(?:\s+[\w.]{1,4}|\d[\w.]{0,3})|gr\.\s*[\w.]{1,4})\)?\s*$/i
 
 export function splitTitle(summary: string): {
   course: string
@@ -32,7 +32,12 @@ export function splitTitle(summary: string): {
 } {
   const title = summary.replace(CANCELLED_NOTE, '').trim()
   const cancelled = title !== summary.trim()
-  const course = title.slice(0, MAX_COURSE_LENGTH).trim() || NO_TITLE
+  // The cut may split an emoji; PostgreSQL refuses half of one.
+  const course =
+    title
+      .slice(0, MAX_COURSE_LENGTH)
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .trim() || NO_TITLE
   const colon = course.indexOf(': ')
   if (colon > 0 && colon <= MAX_KIND_LENGTH) {
     return { course, kind: course.slice(0, colon).trim(), name: course.slice(colon + 2).trim(), cancelled }

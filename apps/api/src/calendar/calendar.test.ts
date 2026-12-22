@@ -174,6 +174,7 @@ describe('understanding Stud.IP titles', () => {
       'Analysis I - Gr. 2',
       'Analysis I, Group B',
       'Analysis I Gruppe3',
+      'Analysis I (Übungsgruppe 3)',
     ])
       expect(subjectOf(title), title).toBe('Analysis I')
     for (const title of ['Lie-Gruppen', 'Endliche Gruppen', 'Lie Groups', 'Arbeit in der Gruppe'])
@@ -183,6 +184,7 @@ describe('understanding Stud.IP titles', () => {
   it('names dates without a title, and keeps long titles usable as keys', () => {
     expect(splitTitle('')).toMatchObject({ course: '–', name: '–', cancelled: false })
     expect(splitTitle('(fällt aus)')).toMatchObject({ course: '–', cancelled: true })
+    expect(splitTitle(`${'x'.repeat(479)}😀`).course).toBe('x'.repeat(479))
     const { course } = splitTitle(`Vorlesung: ${'x'.repeat(600)}`)
     const key = slotKey(course, '5|08:15|09:45')
     expect(calendarSelectionSchema.safeParse({ excludedSlots: [key] }).success).toBe(true)
