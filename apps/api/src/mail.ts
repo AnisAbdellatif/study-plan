@@ -466,7 +466,9 @@ export interface CalendarChangeItem {
   title: string
   /** ISO instants; for grouped items the first date. */
   start: string
+  end?: string
   previousStart?: string
+  previousEnd?: string
   location?: string
   previousLocation?: string
   /** Several new or removed dates of one course in one row. */
@@ -562,8 +564,13 @@ export function calendarChangesMail(
   const rows = shown.map((item) => {
     let value = when(item.start)
     if (item.count !== undefined && item.count > 1) value = text.dates(item.count, value)
-    else if (item.kind === 'moved' && item.previousStart) value = `${when(item.previousStart)} → ${value}`
-    else if (item.kind === 'room')
+    else if (item.kind === 'moved' && item.previousStart) {
+      // With the same start only the end moved, so the ends have to be shown.
+      const ends = item.previousStart === item.start && item.end && item.previousEnd
+      value = ends
+        ? `${when(item.start)} – ${when(item.previousEnd as string)} → ${when(item.end as string)}`
+        : `${when(item.previousStart)} → ${value}`
+    } else if (item.kind === 'room')
       value = `${value}: ${item.previousLocation || '–'} → ${item.location || '–'}`
     return {
       label: text.labels[item.kind],

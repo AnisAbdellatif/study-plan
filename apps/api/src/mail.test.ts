@@ -75,4 +75,17 @@ describe('calendarChangesMail', () => {
     )
     expect(calendarChangesMail('a@a.test', items(17), links, 'en').text).toContain('… and 2 more changes.')
   })
+
+  it('shows the old and new end when only the end moved', () => {
+    const start = '2027-01-11T08:00:00.000Z'
+    const moved = {
+      kind: 'moved' as const,
+      title: 'Analysis I',
+      start,
+      previousStart: start,
+      previousEnd: '2027-01-11T09:30:00.000Z',
+      end: '2027-01-11T10:00:00.000Z',
+    }
+    expect(calendarChangesMail('a@a.test', [moved], links, 'de').text).toMatch(/09:00.* – .*10:30 → .*11:00/)
+  })
 })

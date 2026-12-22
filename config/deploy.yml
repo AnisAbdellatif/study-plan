@@ -29,7 +29,7 @@ proxy:
   app_port: 3000
   # Caddy terminates TLS; kamal-proxy speaks plain HTTP to it.
   ssl: false
-  # Keep Caddy's X-Forwarded-For: the app reads the visitor's address from its first entry (IP_ADDRESS_HEADER).
+  # Keep Caddy's X-Forwarded-For: the app reads the visitor's address from its last public entry (IP_ADDRESS_HEADER).
   forward_headers: true
   # Chat answers aren't streamed; the API gives a question up to 100 s (run-chat.ts), so allow a little more.
   response_timeout: 120
@@ -51,11 +51,15 @@ deploy_timeout: 60
 # Longer than the 100 s a chat answer may take (run-chat.ts), so a deploy doesn't cut off an open one.
 drain_timeout: 110
 
+# After that the app finishes a running mail or calendar job for up to 25 s (main.ts). Docker's default would kill it
+# after 10 s.
+stop_timeout: 35
+
 env:
   clear:
     NODE_ENV: production
-    # Caddy replaces this header with the real client address, and kamal-proxy appends Caddy's to it, so rate
-    # limiting can trust its first entry.
+    # Caddy replaces this header with the real client address, and kamal-proxy appends Caddy's private one, so the
+    # app takes the last public entry.
     IP_ADDRESS_HEADER: x-forwarded-for
 
 # Built, labelled and attested by CI (.github/workflows/ci.yml, job "image") for every push to main and dev, tagged

@@ -18,6 +18,7 @@ import { purgeChatUsage } from '../chat/settings.ts'
 import type { Config } from '../config.ts'
 import type { Database } from '../db/connection.ts'
 import { calendar, calendarSource, user } from '../db/schema.ts'
+import { loggableError } from '../logging.ts'
 import { type CalendarChangeItem, calendarChangesMail, type Mailer, mailLocale } from '../mail.ts'
 import { UNSUBSCRIBE_PATH, unsubscribeToken } from '../reminders.ts'
 import { decryptSourceUrl } from './secrets.ts'
@@ -310,7 +311,7 @@ export async function refreshSource(
         )
       } catch (error) {
         // The changes stay listed on the calendar page; the next alert covers only newer ones.
-        console.error('[calendar] change alert failed', error)
+        console.error('[calendar] change alert failed', loggableError(error))
       }
     }
   }
@@ -374,7 +375,16 @@ export async function runCalendarSync(
     const due = await db
       .select({ id: calendarSource.id, failures: calendarSource.failures })
       .from(calendarSource)
-      .where(or(isNull(calendarSource.lastFetchedAt), lt(calendarSource.lastFetchedAt, dueBefore)))
+      .where(
+        or(
+          isNull(calendarSource.lastFetchedAt),
+          and(
+            // No link is due earlier than this; unlike the exact condition it can use the index.
+            lt(calendarSource.lastFetchedAt, new Date(now.getTime() - refreshMs)),
+            lt(calendarSource.lastFetchedAt, dueBefore),
+          ),
+        ),
+      )
       .orderBy(sql`${calendarSource.lastFetchedAt} asc nulls first`, asc(calendarSource.id))
       .limit(BATCH_SIZE)
     if (due.length === 0) break
@@ -402,26 +412,30 @@ export async function runCalendarSync(
   return run
 }
 
-/** Checks for due calendars every few minutes. Returns a function that stops it. */
-export function startCalendarScheduler(dependencies: CalendarDependencies, tickMs = 5 * 60_000): () => void {
-  let running = false
-  const tick = async () => {
-    if (running) return
-    running = true
+/** Checks for due calendars every few minutes. Returns a function that stops it and waits for a run in progress. */
+export function startCalendarScheduler(
+  dependencies: CalendarDependencies,
+  tickMs = 5 * 60_000,
+): () => Promise<void> {
+  let running: Promise<void> | undefined
+  const run = async () => {
     try {
-      const run = await runCalendarSync(dependencies)
-      if (run.updated > 0 || run.failed > 0)
-        console.info(`[calendar] ${run.updated} updated, ${run.failed} failed`)
+      const { updated, failed } = await runCalendarSync(dependencies)
+      if (updated > 0 || failed > 0) console.info(`[calendar] ${updated} updated, ${failed} failed`)
     } catch (error) {
-      console.error('[calendar] run failed', error)
-    } finally {
-      running = false
+      console.error('[calendar] run failed', loggableError(error))
     }
+  }
+  const tick = () => {
+    running ??= run().finally(() => {
+      running = undefined
+    })
   }
   const first = setTimeout(tick, 15_000)
   const timer = setInterval(tick, tickMs)
-  return () => {
+  return async () => {
     clearTimeout(first)
     clearInterval(timer)
+    await running
   }
 }
