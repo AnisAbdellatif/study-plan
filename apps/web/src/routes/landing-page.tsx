@@ -1,4 +1,4 @@
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import {
   ArrowRight,
   BellRing,
@@ -13,16 +13,19 @@ import {
   Sparkles,
   TriangleAlert,
 } from 'lucide-react'
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AccountButton } from '../components/account-button.tsx'
+import { AdminButton } from '../components/admin-button.tsx'
 import { BrandMark } from '../components/brand-logo.tsx'
 import { LanguageMenu } from '../components/language-menu.tsx'
 import { ThemeToggle } from '../components/theme-toggle.tsx'
 import { createExamplePlan } from '../demo.ts'
 import { cn } from '../lib/cn.ts'
 import { formatGrade, newId } from '../lib/format.ts'
-import { useGuestState, useGuestStore } from '../store/guest-store.ts'
+import { useGuestState } from '../store/guest-store.ts'
+import { LoadErrorNotice, OpenFailed, ReplacePlanDialog } from './start-load-error.tsx'
+import { useOpenPlan } from './start-open-plan.ts'
 
 const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500'
 const primaryCta = cn(
@@ -206,15 +209,13 @@ function HeroPreview() {
 /** What Study Plan is, for visitors without a plan (at /) and for anyone at /about. */
 export function LandingPage() {
   const { t } = useTranslation('landing')
-  const { plan } = useGuestState()
-  const store = useGuestStore()
-  const navigate = useNavigate()
+  const { plan, loadError } = useGuestState()
+  const { openPlan } = useOpenPlan()
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [failed, setFailed] = useState(false)
   const ids = { features: useId(), steps: useId(), privacy: useId(), faq: useId(), final: useId() }
 
-  const tryExample = () => {
-    store.replacePlan(createExamplePlan(newId()))
-    void navigate({ to: '/' })
-  }
+  const tryExample = async () => setFailed(!(await openPlan(createExamplePlan(newId()))))
 
   // Someone who already has a plan goes back to it instead of replacing it with the example.
   const secondaryAction = plan ? (
@@ -222,7 +223,14 @@ export function LandingPage() {
       {t('cta.toPlan')}
     </Link>
   ) : (
-    <button type="button" onClick={tryExample} className={secondaryCta}>
+    <button
+      type="button"
+      onClick={() => {
+        if (loadError) setConfirmOpen(true)
+        else void tryExample()
+      }}
+      className={secondaryCta}
+    >
       <Sparkles aria-hidden className="size-5" />
       {t('cta.example')}
     </button>
@@ -244,6 +252,7 @@ export function LandingPage() {
           <span className="hidden sm:contents">
             <ThemeToggle />
           </span>
+          <AdminButton labelClassName="sr-only lg:not-sr-only" />
           <AccountButton />
           <Link
             to="/start"
@@ -266,7 +275,7 @@ export function LandingPage() {
             </p>
             <h1 className="mt-5 text-4xl font-semibold tracking-tight text-balance sm:text-5xl lg:text-6xl">
               {t('hero.titleStart')}{' '}
-              <span className="bg-linear-to-r from-indigo-600 via-violet-500 to-sky-500 bg-clip-text text-transparent dark:from-indigo-400 dark:via-violet-300 dark:to-sky-300">
+              <span className="bg-linear-to-r from-indigo-600 via-violet-500 to-sky-600 bg-clip-text text-transparent dark:from-indigo-400 dark:via-violet-300 dark:to-sky-300">
                 {t('hero.titleHighlight')}
               </span>
             </h1>
@@ -278,6 +287,14 @@ export function LandingPage() {
               </Link>
               {secondaryAction}
             </div>
+            {failed ? <OpenFailed /> : null}
+            <LoadErrorNotice />
+            <ReplacePlanDialog
+              kind="replaceUnreadable"
+              open={confirmOpen}
+              onOpenChange={setConfirmOpen}
+              onConfirm={() => void tryExample()}
+            />
             <ul className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-sm text-zinc-600 dark:text-zinc-400">
               {(['noAccount', 'noTracking', 'encrypted'] as const).map((key) => (
                 <li key={key} className="flex items-center gap-1.5">

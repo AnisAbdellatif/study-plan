@@ -55,7 +55,7 @@ export const landing = {
       },
       deadlines: {
         title: 'Fristen im Blick',
-        text: 'Übernimm Prüfungstermine und Abmeldefristen in deinen Kalender oder lass dich per E-Mail daran erinnern.',
+        text: 'Übernimm Prüfungstermine und Abmeldefristen in deinen Kalender. Mit Konto erinnern wir dich auch per E-Mail.',
       },
       assistant: {
         title: 'Studienassistent',

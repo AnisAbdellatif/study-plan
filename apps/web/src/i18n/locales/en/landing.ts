@@ -57,7 +57,7 @@ export const landing = {
       },
       deadlines: {
         title: 'Deadlines at a glance',
-        text: 'Add exam dates and withdrawal deadlines to your calendar or get email reminders.',
+        text: 'Add exam dates and withdrawal deadlines to your calendar. With an account, we also remind you by email.',
       },
       assistant: {
         title: 'Study assistant',
