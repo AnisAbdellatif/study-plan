@@ -12,7 +12,8 @@
       "!**/bun.lock",
       "!presets/preset.schema.json",
       "!apps/api/drizzle",
-      "!config/deploy.yml"
+      "!config/deploy.yml",
+      "!.kamal/kit"
     ]
   },
   "formatter": {
