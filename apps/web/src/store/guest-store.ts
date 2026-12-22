@@ -18,6 +18,11 @@ export interface GuestState {
   /** Set when the last write to browser storage failed, e.g. storage is blocked or full. */
   saveFailed: boolean
   lastExportedAt: string | null
+  /**
+   * Raw stored data that is neither readable nor backed up, e.g. because storage is full. It is the only copy, so
+   * nothing is written over it until `discardUnreadable`.
+   */
+  unreadable?: string
 }
 
 export interface GuestStore {
@@ -28,6 +33,12 @@ export interface GuestStore {
   replacePlan(plan: Plan | null): void
   markExported(at: Date): void
   dismissLoadError(): void
+  /** The raw copy of a plan that could not be read, if this browser still holds one. */
+  unreadableCopy(): string | null
+  /** Gives up the unreadable data that blocks saving and stores the current plan instead. */
+  discardUnreadable(): void
+  /** Removes everything this store keeps in the browser, the unreadable copy included. */
+  clear(): void
   /** Re-reads storage, e.g. after another tab changed it. */
   reload(): void
   /** Writes a plan change that is still waiting for the scheduler, e.g. when the page is hidden or closed. */
@@ -58,9 +69,13 @@ export function createGuestStore(
     }
   }
 
+  /** The stored plan as this tab last read or wrote it. */
+  let stored: string | null = null
+
   const load = (): GuestState => {
     const lastExportedAt = read(EXPORT_KEY)
     const raw = read(STORAGE_KEY)
+    stored = raw
     if (raw === null) return { plan: null, loadError: null, saveFailed: false, lastExportedAt }
 
     let parsed: unknown
@@ -73,14 +88,28 @@ export function createGuestStore(
     if (result.success)
       return { plan: result.document.plan, loadError: null, saveFailed: false, lastExportedAt }
 
-    write(BACKUP_KEY, raw)
-    return { plan: null, loadError: result, saveFailed: false, lastExportedAt }
+    // An older copy is never overwritten: it can be the only one of another plan.
+    const backup = read(BACKUP_KEY)
+    const copied = backup === raw || (backup === null && write(BACKUP_KEY, raw))
+    return {
+      plan: null,
+      loadError: result,
+      saveFailed: false,
+      lastExportedAt,
+      ...(copied ? {} : { unreadable: raw }),
+    }
   }
 
-  const persist = (plan: Plan | null): boolean =>
-    write(STORAGE_KEY, plan === null ? null : JSON.stringify(createGuestDocument(plan)))
-
   let state = load()
+
+  const persist = (plan: Plan | null): boolean => {
+    if (state.unreadable !== undefined) return false
+    const raw = plan === null ? null : JSON.stringify(createGuestDocument(plan))
+    if (!write(STORAGE_KEY, raw)) return false
+    stored = raw
+    return true
+  }
+
   const listeners = new Set<() => void>()
   const set = (next: GuestState) => {
     state = next
@@ -125,8 +154,17 @@ export function createGuestStore(
     replacePlan(plan) {
       // Replacing is rare and must not be overtaken by an older pending write.
       pending = null
+      // An export only covers the plan it was made from.
+      const samePlan = plan?.id === state.plan?.id
+      if (!samePlan) write(EXPORT_KEY, null)
       const saved = persist(plan)
-      set({ ...state, plan, loadError: null, saveFailed: plan !== null && !saved })
+      set({
+        ...state,
+        plan,
+        loadError: null,
+        saveFailed: plan !== null && !saved,
+        lastExportedAt: samePlan ? state.lastExportedAt : null,
+      })
     },
     markExported(at) {
       const value = at.toISOString()
@@ -136,7 +174,24 @@ export function createGuestStore(
     dismissLoadError() {
       set({ ...state, loadError: null })
     },
+    unreadableCopy: () => state.unreadable ?? read(BACKUP_KEY),
+    discardUnreadable() {
+      const { unreadable: _discarded, ...rest } = state
+      state = rest
+      const saved = persist(rest.plan)
+      set({ ...rest, loadError: null, saveFailed: rest.plan !== null && !saved })
+    },
+    clear() {
+      pending = null
+      stored = null
+      for (const key of [STORAGE_KEY, BACKUP_KEY, EXPORT_KEY]) write(key, null)
+      set({ plan: null, loadError: null, saveFailed: false, lastExportedAt: null })
+    },
     reload() {
+      // This tab's plan did not fit into storage and exists nowhere else.
+      if (state.saveFailed) return
+      // Nothing new in storage, so an edit still waiting to be written stays.
+      if (read(STORAGE_KEY) === stored) return
       // Another tab wrote newer data; as before, the last write wins.
       pending = null
       set(load())

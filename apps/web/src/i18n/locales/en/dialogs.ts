@@ -159,6 +159,10 @@ export const dialogs = {
     replaceDescription:
       '“{{name}}” replaces your current plan in this browser. Export your current plan first if you want to keep it.',
     replace: 'Replace',
+    gradesLost:
+      'The grades in this file are encrypted and can’t be read here, so the plan is imported without them. They can only be read on a device signed in to the account the file came from.',
+    withoutGradesTitle: 'Import plan without grades?',
+    withoutGrades: 'Import without grades',
     failedTitle: 'Import failed',
     technicalDetails: 'Technical details',
     announced: 'Imported plan “{{name}}”',

@@ -19,7 +19,6 @@ export const board = {
     restoreDefaultDone: 'Plan reset to its default, grades kept',
     restoreDefaultDoneCleared: 'Plan reset to its default, grades removed',
     deletePlan: 'Delete plan…',
-    deleteTitle: 'Delete this plan?',
     deleteDescription:
       'Your plan and all grades you entered will be removed from this browser. Export it first if you want to keep it.',
     deleteDescriptionAccount:
@@ -77,6 +76,10 @@ export const board = {
     deleteDescription:
       'The plan and all grades entered in it are deleted from your account for good. The open plan stays as it is.',
     deleteError: "The plan couldn't be deleted. Please try again.",
+    switchError:
+      "The plan couldn't be opened, so the current one stays open. Check your internet connection and try again.",
+    newError:
+      "Your latest changes couldn't be saved to your account, so this plan stays open. Check your internet connection and try again.",
   },
   assistant: {
     title: 'Study assistant',
@@ -119,6 +122,16 @@ export const board = {
       'Answers are not binding and may contain mistakes. The examination regulations and module handbook are authoritative.',
   },
   storage: {
+    goneFromAccount:
+      'This plan was deleted from your account, for example on another device. It is now only in this browser. You can save it to your account again or export it as a file.',
+    unreadable:
+      "An older plan is still stored here that can't be read and couldn't be backed up. While it stays here, your current plan isn't saved in the browser. Download it, then discard it.",
+    downloadUnreadable: 'Download unreadable plan',
+    discardUnreadable: 'Discard…',
+    discardTitle: 'Discard the unreadable plan?',
+    discardText:
+      'This is the only copy of that plan. It is deleted for good, and your current plan is saved.',
+    discardConfirm: 'Discard for good',
     limitReached:
       'This plan is only in this browser, and your account has no room for another plan. Delete a plan on the account page or export this one as a file.',
     accountReminder:
