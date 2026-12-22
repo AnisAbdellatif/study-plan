@@ -16,7 +16,7 @@ Milestone 6 of the assessment, with programme data extracted by each student's o
 
 ## Requirements
 
-- Bun 1.4.2
+- Bun 1.4.5
 - PostgreSQL 16 or newer in production. Development and tests use embedded PGlite.
 - Node 24 is optional and only used by CI to keep the runtime fallback working.
 
