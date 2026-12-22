@@ -59,6 +59,24 @@ describe('focus after a page change', () => {
 })
 
 describe('a page that fails', () => {
+  it('shows the error page instead of message keys when its messages do not load', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { backendConnector } = i18n.services
+    const texts = i18n.getResourceBundle('de', 'start')
+    i18n.removeResourceBundle('de', 'start')
+    delete backendConnector.state['de|start']
+    const read = vi
+      .spyOn(backendConnector.backend, 'read')
+      .mockImplementation((...args: unknown[]) => (args[2] as (error: Error) => void)(new Error('offline')))
+    try {
+      renderAt('/start')
+      expect(await screen.findByRole('alert')).toHaveTextContent('Neu laden')
+    } finally {
+      read.mockRestore()
+      i18n.addResourceBundle('de', 'start', texts)
+    }
+  })
+
   it('still gives the skip link a target', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const { user } = renderAt('/legal-notice')

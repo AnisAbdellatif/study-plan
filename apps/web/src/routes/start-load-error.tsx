@@ -1,5 +1,6 @@
 import { Download } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { useAccountSync } from '../components/account-sync.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { ConfirmDialog } from '../components/ui/dialog.tsx'
 import { downloadUnreadableCopy } from '../components/use-sign-out.tsx'
@@ -40,12 +41,17 @@ export function LoadErrorNotice() {
   )
 }
 
-/** Says that the account couldn't be reached, so the new plan was not opened. */
-export function OpenFailed() {
+/** Why the new plan was not opened: the account can't be reached, or its session has ended. */
+export function useOpenFailedText(): string {
   const { t } = useTranslation('start')
+  const { user, sessionPending, sessionFailed } = useAccountSync()
+  return t(user || sessionPending || sessionFailed ? 'openFailed' : 'openFailedSignedOut')
+}
+
+export function OpenFailed() {
   return (
     <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-400">
-      {t('openFailed')}
+      {useOpenFailedText()}
     </p>
   )
 }

@@ -21,7 +21,7 @@ export const calendar = {
     name: 'Name (optional)',
     namePlaceholder: 'z. B. Hauptfach, Zweitfach',
     privacy:
-      'Die Adresse enthält einen persönlichen Schlüssel. Wir speichern ihn verschlüsselt, zeigen ihn nie wieder an und rufen damit nur deinen Stundenplan ab. Mehr in der <privacy>Datenschutzerklärung</privacy>.',
+      'Die Adresse enthält einen persönlichen Schlüssel. Wir speichern ihn verschlüsselt, rufen damit nur deinen Stundenplan ab und zeigen ihn auf der Website nicht mehr an. Er steht aber in der Datei, wenn du deine Daten herunterlädst. Mehr in der <privacy>Datenschutzerklärung</privacy>.',
     errors: {
       invalid_url:
         'Das ist keine Stud.IP-Kalenderadresse. Sie muss mit https://{{host}}/dispatch.php/ical/index/ beginnen.',

@@ -1,10 +1,11 @@
 import { type ParseFailure, type Plan, parseGuestDocument } from '@study-plan/shared'
-import { useNavigate } from '@tanstack/react-router'
 import { Upload } from 'lucide-react'
 import { type ChangeEvent, type ReactNode, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { appGradeKeyring } from '../lib/app-grade-keyring.ts'
 import { createGradeSealer } from '../lib/grade-sealer.ts'
+import { useOpenFailedText } from '../routes/start-load-error.tsx'
+import { useOpenPlan } from '../routes/start-open-plan.ts'
 import { useGuestState, useGuestStore } from '../store/guest-store.ts'
 import { useAccountSync } from './account-sync.tsx'
 import { useAnnounce } from './announcer.tsx'
@@ -23,26 +24,33 @@ export const IMPORT_ERRORS = {
  * rendered once. Split from the button so a menu item can open the same picker.
  */
 export function useImportPlan(): { open: () => void; element: ReactNode } {
-  const { t } = useTranslation(['dialogs', 'common'])
+  const { t } = useTranslation(['dialogs', 'common', 'start'])
   const store = useGuestStore()
   const { plan } = useGuestState()
-  const navigate = useNavigate()
+  const { isLinked, openPlan } = useOpenPlan()
+  const openFailedText = useOpenFailedText()
   const announce = useAnnounce()
   const inputRef = useRef<HTMLInputElement>(null)
   const { user } = useAccountSync()
   /** Counts picked files, so a slow read can't overwrite a later one. */
   const latestRead = useRef(0)
   /** The plan to import and the one it was offered to replace; another plan opened meanwhile closes the dialog. */
-  const [pending, setPending] = useState<{ plan: Plan; replaces: string | null; gradesLost: boolean } | null>(
-    null,
-  )
-  const [error, setError] = useState<{ reason: ParseFailure['reason']; details?: string } | null>(null)
+  const [pending, setPending] = useState<{
+    plan: Plan
+    replaces: string | null
+    /** The current plan stays in the account instead of being replaced. */
+    linked: boolean
+    gradesLost: boolean
+  } | null>(null)
+  const [error, setError] = useState<{
+    reason: ParseFailure['reason'] | 'open_failed'
+    details?: string
+  } | null>(null)
 
-  const apply = (next: Plan) => {
-    store.replacePlan(next)
+  const apply = async (next: Plan) => {
     setPending(null)
-    announce(t('importPlan.announced', { name: next.name }))
-    void navigate({ to: '/' })
+    if (await openPlan(next)) announce(t('importPlan.announced', { name: next.name }))
+    else setError({ reason: 'open_failed' })
   }
 
   const onFile = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -79,8 +87,10 @@ export function useImportPlan(): { open: () => void; element: ReactNode } {
       else gradesLost = true
     }
     const current = store.getState().plan
-    if (current || gradesLost) setPending({ plan: next, replaces: current?.id ?? null, gradesLost })
-    else apply(next)
+    const linked = isLinked()
+    if (current || linked || gradesLost)
+      setPending({ plan: next, replaces: current?.id ?? null, linked, gradesLost })
+    else await apply(next)
   }
 
   const element = (
@@ -98,17 +108,33 @@ export function useImportPlan(): { open: () => void; element: ReactNode } {
         onOpenChange={(open) => {
           if (!open) setPending(null)
         }}
-        title={t(plan ? 'importPlan.replaceTitle' : 'importPlan.withoutGradesTitle')}
+        title={t(
+          pending?.linked
+            ? 'start:replaceLinked.title'
+            : plan
+              ? 'importPlan.replaceTitle'
+              : 'importPlan.withoutGradesTitle',
+        )}
         description={
           <>
-            {plan ? t('importPlan.replaceDescription', { name: pending?.plan.name ?? '' }) : null}{' '}
+            {pending?.linked
+              ? t('start:replaceLinked.description')
+              : plan
+                ? t('importPlan.replaceDescription', { name: pending?.plan.name ?? '' })
+                : null}{' '}
             {pending?.gradesLost ? t('importPlan.gradesLost') : null}
           </>
         }
-        confirmLabel={t(plan ? 'importPlan.replace' : 'importPlan.withoutGrades')}
-        destructive
+        confirmLabel={t(
+          pending?.linked
+            ? 'start:replaceLinked.confirm'
+            : plan
+              ? 'importPlan.replace'
+              : 'importPlan.withoutGrades',
+        )}
+        destructive={!pending?.linked}
         onConfirm={() => {
-          if (pending) apply(pending.plan)
+          if (pending) void apply(pending.plan)
         }}
       />
       <Dialog
@@ -117,7 +143,13 @@ export function useImportPlan(): { open: () => void; element: ReactNode } {
           if (!open) setError(null)
         }}
         title={t('importPlan.failedTitle')}
-        description={error ? t(IMPORT_ERRORS[error.reason]) : undefined}
+        description={
+          error?.reason === 'open_failed'
+            ? openFailedText
+            : error
+              ? t(IMPORT_ERRORS[error.reason])
+              : undefined
+        }
       >
         {error?.details ? (
           <details className="text-xs text-zinc-600 dark:text-zinc-400">

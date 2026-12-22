@@ -176,7 +176,7 @@ export const dialogs = {
     technicalDetails: 'Technische Details',
     announced: 'Plan „{{name}}“ importiert',
     errors: {
-      not_a_plan: 'Diese Datei ist kein Export dieses Studienplaners.',
+      not_a_plan: 'Diese Datei ist kein Export von Study Plan.',
       newer_version:
         'Diese Datei stammt aus einer neueren Version der App. Lade die Seite neu und versuche es noch einmal.',
       invalid: 'Die Datei ist beschädigt oder unvollständig.',

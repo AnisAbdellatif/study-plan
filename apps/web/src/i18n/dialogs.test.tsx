@@ -137,7 +137,7 @@ describe('dialogs in English', () => {
     await user.upload(await screen.findByLabelText('Choose plan file'), file)
 
     const dialog = await screen.findByRole('dialog', { name: 'Import failed' })
-    expect(dialog).toHaveTextContent('This file isn’t an export from this Study Planner.')
+    expect(dialog).toHaveTextContent('This file isn’t an export from Study Plan.')
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeInTheDocument()
   })
 

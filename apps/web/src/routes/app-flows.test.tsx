@@ -185,7 +185,7 @@ describe('export and import', () => {
     await user.upload(await screen.findByLabelText('Plan-Datei auswählen'), file)
 
     const dialog = await screen.findByRole('dialog', { name: 'Import fehlgeschlagen' })
-    expect(dialog).toHaveTextContent('Diese Datei ist kein Export dieses Studienplaners.')
+    expect(dialog).toHaveTextContent('Diese Datei ist kein Export von Study Plan.')
     expect(store.getState().plan).toBeNull()
   })
 

@@ -89,7 +89,12 @@ function RouteTitle() {
 function PageMessages({ children }: { children: ReactNode }) {
   const pathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? '/' })
   const { plan } = useGuestState()
-  useTranslation(namespacesFor(pathname, plan !== null))
+  const needed = namespacesFor(pathname, plan !== null)
+  const { i18n } = useTranslation(needed)
+  // i18next counts a failed download as loaded and would show the message keys; the error page offers a reload.
+  if (needed.some((namespace) => !i18n.hasResourceBundle(i18n.language, namespace))) {
+    throw new Error('Loading chunk failed: messages')
+  }
   return children
 }
 

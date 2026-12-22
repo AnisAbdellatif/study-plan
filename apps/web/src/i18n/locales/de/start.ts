@@ -98,4 +98,6 @@ export const start = {
   },
   openFailed:
     'Das hat nicht geklappt, weil dein Konto gerade nicht erreichbar ist. Dein bisheriger Plan ist unverändert. Prüfe deine Internetverbindung und versuche es noch einmal.',
+  openFailedSignedOut:
+    'Das hat nicht geklappt, weil du nicht mehr angemeldet bist. Dein bisheriger Plan ist unverändert. Melde dich wieder an und versuche es dann noch einmal.',
 }

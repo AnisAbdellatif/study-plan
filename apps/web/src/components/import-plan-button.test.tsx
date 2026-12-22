@@ -14,9 +14,18 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
   useNavigate: () => vi.fn(),
 }))
 
+const account = vi.hoisted(() => ({
+  signedIn: true,
+  linkedUserId: (): string | null => null,
+  startNewPlan: async () => true,
+}))
+
 vi.mock('./account-sync.tsx', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./account-sync.tsx')>()),
-  useAccountSync: () => ({ user: { id: 'u1', email: 'studi@example.org' } }),
+  useAccountSync: () => ({
+    user: account.signedIn ? { id: 'u1', email: 'studi@example.org' } : null,
+    sync: account,
+  }),
 }))
 
 const plan = (id: string, name: string) =>
@@ -54,6 +63,8 @@ const sealed = () =>
 const grades = (value: Plan | null | undefined) => JSON.stringify(value ?? null).includes('"grade":1.3')
 
 beforeEach(async () => {
+  account.signedIn = true
+  account.linkedUserId = () => null
   await appGradeKeyring.forgetAll()
   await appGradeKeyring.remember('richtig-langes-passwort', 'u1')
 })
@@ -79,6 +90,38 @@ describe('importing a plan file', () => {
     expect(store.getState().plan?.name).toBe('Anderer Tab')
   })
 
+  const importOverLinked = async () => {
+    account.linkedUserId = () => 'u1'
+    const view = renderImport(plan('p1', 'Im Konto'))
+    view.pick(fileOf(createGuestDocument(plan('p2', 'Datei'))))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Neuen Plan öffnen?' })
+    expect(dialog).toHaveTextContent('Dein bisheriger Plan bleibt samt Noten in deinem Konto gespeichert.')
+    await view.user.click(within(dialog).getByRole('button', { name: 'Neuen Plan öffnen' }))
+    return view.store
+  }
+
+  it('saves and unlinks the account plan before the imported one opens', async () => {
+    let openPlanId: string | undefined
+    account.startNewPlan = async () => {
+      openPlanId = createGuestStore(window.localStorage).getState().plan?.id
+      return true
+    }
+    const store = await importOverLinked()
+    await waitFor(() => expect(store.getState().plan?.name).toBe('Datei'))
+    expect(openPlanId).toBe('p1')
+  })
+
+  it.each([
+    [true, 'weil dein Konto gerade nicht erreichbar ist'],
+    [false, 'weil du nicht mehr angemeldet bist'],
+  ])('keeps the account plan when it cannot be saved (signed in: %s)', async (signedIn, reason) => {
+    account.signedIn = signedIn
+    account.startNewPlan = async () => false
+    const store = await importOverLinked()
+    expect(await screen.findByRole('dialog', { name: 'Import fehlgeschlagen' })).toHaveTextContent(reason)
+    expect(store.getState().plan?.name).toBe('Im Konto')
+  })
+
   it('reads encrypted grades with the account key of this device', async () => {
     const { store, pick } = renderImport()
     pick(fileOf(await sealed()))
@@ -95,6 +138,6 @@ describe('importing a plan file', () => {
     expect(dialog).toHaveTextContent('Noten in dieser Datei sind verschlüsselt')
     expect(store.getState().plan).toBeNull()
     await user.click(within(dialog).getByRole('button', { name: 'Ohne Noten importieren' }))
-    expect(store.getState().plan?.name).toBe('Mit Noten')
+    await waitFor(() => expect(store.getState().plan?.name).toBe('Mit Noten'))
   })
 })

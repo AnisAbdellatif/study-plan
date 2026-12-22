@@ -24,7 +24,7 @@ export const calendar: Messages<typeof de> = {
     name: 'Name (optional)',
     namePlaceholder: 'e.g. major, minor subject',
     privacy:
-      'The address contains a personal key. We store it encrypted, never show it again and only use it to fetch your timetable. More in the <privacy>privacy policy</privacy>.',
+      'The address contains a personal key. We store it encrypted, only use it to fetch your timetable and don’t show it on the website again. It is included when you download your data. More in the <privacy>privacy policy</privacy>.',
     errors: {
       invalid_url:
         'That isn’t a Stud.IP calendar address. It must start with https://{{host}}/dispatch.php/ical/index/.',

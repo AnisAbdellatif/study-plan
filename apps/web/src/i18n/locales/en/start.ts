@@ -100,4 +100,6 @@ export const start = {
   },
   openFailed:
     'That didn’t work because your account can’t be reached right now. Your previous plan is unchanged. Check your internet connection and try again.',
+  openFailedSignedOut:
+    'That didn’t work because you’re no longer signed in. Your previous plan is unchanged. Sign in again, then try once more.',
 } satisfies Messages<typeof de>
