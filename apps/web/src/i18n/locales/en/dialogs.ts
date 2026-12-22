@@ -78,8 +78,12 @@ export const dialogs = {
     skipped_other: 'Skipped {{count}} lines without a grade.',
     attemptsHint:
       'Several lines for the same module count as attempts and replace the ones you entered before. If more than one passed, the best one counts.',
-    overwrites_one: '{{count}} result you already entered will be replaced.',
-    overwrites_other: '{{count}} results you already entered will be replaced.',
+    overwrites_one: '{{count}} module loses attempts or dates you entered before:',
+    overwrites_other: '{{count}} modules lose attempts or dates you entered before:',
+    lostAttempts_one: '{{count}} attempt',
+    lostAttempts_other: '{{count}} attempts',
+    lostDates_one: '{{count}} date',
+    lostDates_other: '{{count}} dates',
     apply_one: 'Apply {{count}} result',
     apply_other: 'Apply {{count}} results',
     announced_one: 'Imported {{count}} result',
@@ -104,6 +108,8 @@ export const dialogs = {
     noLink: 'This plan has no active share link.',
     create: 'Create share link',
     createNew: 'Create new share link',
+    replaceTitle: 'Create a new share link?',
+    replaceBody: 'The current link then stops working, also for people who already have it.',
     revoke: 'Turn off share link',
     revokeTitle: 'Turn off share link?',
     revokeBody:
@@ -113,7 +119,8 @@ export const dialogs = {
     added: 'New modules ({{number}})',
     addedHint: 'They go to “Not planned”.',
     removed: 'Removed modules ({{number}})',
-    removedKept: 'stays in your plan with your result, but no longer counts toward your grade average',
+    removedKept:
+      'stays in your plan with what you entered (result, recognition or exam date), but no longer counts toward your grade average',
     removedDropped: 'will be removed from your plan',
     changed: 'Changed modules ({{number}})',
     resultCleared: '(your result no longer fits and will be removed)',
@@ -134,6 +141,8 @@ export const dialogs = {
       maxAttempts: 'Number of attempts',
       details: 'Module handbook details',
       elective: 'Elective',
+      internship: 'Internship',
+      alternativeGroup: 'Choice between alternatives',
     },
     info: {
       id: 'Template',
