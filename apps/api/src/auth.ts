@@ -2,15 +2,20 @@ import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
 import { eq } from 'drizzle-orm'
+import type { Context } from 'hono'
 import type { Config } from './config.ts'
 import type { Database } from './db/connection.ts'
 import { account, rateLimit, session, user, verification } from './db/schema.ts'
+import { loggableError } from './logging.ts'
 import { type Mailer, mailLocale, passwordResetMail, verificationMail } from './mail.ts'
 import { hashPassword, verifyPassword } from './password.ts'
 import { verifySuperadminEmail } from './roles.ts'
 
 const HOUR = 60 * 60
 const DAY = 24 * HOUR
+
+/** Carries the visitor's address from app.ts, which overwrites whatever a client sent in it. */
+export const CLIENT_IP_HEADER = 'x-study-plan-client-ip'
 
 export interface AuthDependencies {
   config: Config
@@ -75,7 +80,13 @@ export function createAuth({ config, db, mailer }: AuthDependencies) {
       },
       additionalFields: {
         /** The web app sends its UI language at sign-up and when the student switches; e-mails use it. */
-        locale: { type: 'string', required: false, defaultValue: 'de', input: true },
+        locale: {
+          type: 'string',
+          required: false,
+          defaultValue: 'de',
+          input: true,
+          transform: { input: (value) => (value === 'en' ? 'en' : 'de') },
+        },
         /** Readable in the session so the web app can adapt; only the admin routes change it, see roles.ts. */
         role: { type: 'string', required: false, defaultValue: 'user', input: false },
       },
@@ -86,8 +97,8 @@ export function createAuth({ config, db, mailer }: AuthDependencies) {
       updateAge: DAY,
       // Deleting the account needs a sign-in within the last 10 minutes or the password.
       freshAge: 10 * 60,
-      // Saves a session lookup per request; a revoked session stays usable for up to 5 minutes. Roles are always
-      // read from the database (routes/admin.ts), never from this cache.
+      // Saves a session lookup per request; a revoked session stays usable for up to 5 minutes, except on
+      // the admin routes, which read session and role from the database (routes/admin.ts).
       cookieCache: { enabled: true, maxAge: 5 * 60 },
     },
     rateLimit: {
@@ -99,9 +110,20 @@ export function createAuth({ config, db, mailer }: AuthDependencies) {
     },
     advanced: {
       useSecureCookies: config.publicUrl.startsWith('https://'),
-      ...(config.ipAddressHeaders ? { ipAddress: { ipAddressHeaders: config.ipAddressHeaders } } : {}),
+      ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
     },
+    logger: {
+      log: (level, message, ...args) =>
+        console[level === 'debug' ? 'log' : level](`[auth] ${message}`, ...args.map(loggableError)),
+    },
+    // To app.onError, which logs database errors without their data; Better Auth would print them in full.
+    onAPIError: { throw: true },
   })
 }
 
 export type Auth = ReturnType<typeof createAuth>
+
+/** Passes on the session cookies Better Auth renewed or cleared while reading the session. */
+export function forwardCookies(c: Context, headers: Headers): void {
+  for (const cookie of headers.getSetCookie()) c.header('Set-Cookie', cookie, { append: true })
+}

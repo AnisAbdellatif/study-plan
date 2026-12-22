@@ -1,9 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { PGlite } from '@electric-sql/pglite'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
-import { drizzle as drizzlePglite } from 'drizzle-orm/pglite'
-import { migrate as migratePglite } from 'drizzle-orm/pglite/migrator'
 import { drizzle as drizzlePostgres } from 'drizzle-orm/postgres-js'
 import { migrate as migratePostgres } from 'drizzle-orm/postgres-js/migrator'
 import postgres from 'postgres'
@@ -29,18 +26,17 @@ const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url)
 export async function openDatabase(url: string): Promise<DatabaseConnection> {
   if (url.startsWith('pglite://')) {
     const location = url.slice('pglite://'.length)
-    let client: PGlite
-    if (location === 'memory') {
-      client = new PGlite()
-    } else {
-      mkdirSync(location, { recursive: true })
-      client = new PGlite(location)
-    }
+    // Loaded on demand: production runs on PostgreSQL and never needs the WebAssembly build.
+    const { PGlite } = await import('@electric-sql/pglite')
+    const { drizzle } = await import('drizzle-orm/pglite')
+    const { migrate } = await import('drizzle-orm/pglite/migrator')
+    if (location !== 'memory') mkdirSync(location, { recursive: true })
+    const client = location === 'memory' ? new PGlite() : new PGlite(location)
     await client.waitReady
-    const db = drizzlePglite({ client, schema })
+    const db = drizzle({ client, schema })
     return {
       db: db as unknown as Database,
-      migrate: () => migratePglite(db, { migrationsFolder }),
+      migrate: () => migrate(db, { migrationsFolder }),
       close: () => client.close(),
     }
   }
@@ -50,6 +46,6 @@ export async function openDatabase(url: string): Promise<DatabaseConnection> {
   return {
     db: db as unknown as Database,
     migrate: () => migratePostgres(db, { migrationsFolder }),
-    close: () => sql.end(),
+    close: () => sql.end({ timeout: 5 }),
   }
 }

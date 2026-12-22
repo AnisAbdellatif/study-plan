@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { inspect } from 'node:util'
 import {
   createGuestDocument,
   createPlanFromPreset,
@@ -11,10 +12,10 @@ import {
   setModuleResult,
   setTargetGrade,
 } from '@study-plan/shared'
-import { eq } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { DrizzleQueryError, eq, sql } from 'drizzle-orm'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createApp, loggedPath } from './app.ts'
-import { createAuth } from './auth.ts'
+import { CLIENT_IP_HEADER, createAuth } from './auth.ts'
 import { chatSettings, updateChatSettings } from './chat/settings.ts'
 import { chatUsageReport } from './chat/usage.ts'
 import { loadConfig } from './config.ts'
@@ -22,16 +23,18 @@ import { type DatabaseConnection, openDatabase } from './db/connection.ts'
 import {
   account,
   adminAuditLog,
+  chatUsage,
   planShare,
   plan as planTable,
   reminderDelivery,
+  session as sessionTable,
   user as userTable,
 } from './db/schema.ts'
 import { createScriptedLlm } from './llm/scripted.ts'
 import { LlmError, type LlmModelInfo } from './llm/types.ts'
 import { createMemoryMailer, type Mailer } from './mail.ts'
 import { berlinDate, runReminders, UNSUBSCRIBE_PATH, verifyUnsubscribeToken } from './reminders.ts'
-import { ensureSuperadmin } from './roles.ts'
+import { createPasswordAccount, ensureSuperadmin } from './roles.ts'
 
 const config = loadConfig({
   NODE_ENV: 'test',
@@ -84,6 +87,10 @@ afterAll(async () => {
   await connection.close()
 })
 
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
 interface CallOptions {
   method?: string
   body?: unknown
@@ -98,6 +105,14 @@ function call(path: string, { method = 'GET', body, cookie }: CallOptions = {}) 
 }
 
 const json = async <T>(response: Response): Promise<T> => (await response.json()) as T
+
+/** Every cookie a browser would send back, the cached session included. */
+const allCookies = (response: Response) =>
+  response.headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(';')[0] ?? '')
+    .filter((cookie) => !cookie.endsWith('='))
+    .join('; ')
 
 const sessionCookie = (response: Response) =>
   response.headers
@@ -151,6 +166,162 @@ describe('health and headers', () => {
     const response = await call('/api/nope')
     expect(response.status).toBe(404)
     expect(await json(response)).toEqual({ error: 'not_found' })
+  })
+
+  it('answers a cross-site form with 403 and logs no error', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const response = await app.request('/api/contact', {
+      method: 'POST',
+      headers: { origin: 'https://example.org', 'content-type': 'text/plain' },
+      body: '{}',
+    })
+    expect(response.status).toBe(403)
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  it('lets mail clients embed the logo, and only the logo', async () => {
+    const withFiles = createApp({
+      config,
+      db: connection.db,
+      auth,
+      mailer,
+      staticFiles: { assets: async (c) => c.text('file'), index: async (c) => c.text('index') },
+    })
+    const policy = async (path: string) =>
+      (await withFiles.request(path)).headers.get('cross-origin-resource-policy')
+    expect(await policy('/email-logo.png')).toBe('cross-origin')
+    expect(await policy('/index.html')).toBe('same-origin')
+  })
+
+  it('logs failures without tokens, control characters or the data of the query', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failing = createApp({
+      config,
+      db: connection.db,
+      auth,
+      mailer,
+      staticFiles: {
+        assets: async () => {
+          await connection.db
+            .insert(userTable)
+            .values({ id: 'x', name: 'geheim\0', email: 'geheim@example.org' })
+        },
+        index: async (c) => c.text('index'),
+      },
+    })
+    expect((await failing.request('/shared/geheimes-token')).status).toBe(500)
+    expect((await failing.request('/x%0AFAKE%1B[31m')).status).toBe(500)
+    const logged = log.mock.calls.map((call) => call.map(String).join(' '))
+    expect(logged[0]).toContain('[api] GET /shared/[token] failed Database error')
+    expect(logged[0]).toContain('insert into "user"')
+    expect(logged[1]).toContain('[api] GET /x\\x0aFAKE\\x1b[31m failed')
+    expect(logged.join()).not.toContain('geheim')
+  })
+
+  it('logs a database error during sign-in without the e-mail address', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failingDb = new Proxy(connection.db, {
+      get(target, key) {
+        if (key !== 'select' && key !== 'query') return Reflect.get(target, key)
+        throw new DrizzleQueryError('select 1', ['geheim@example.org'], new Error('down'))
+      },
+    })
+    const failing = createApp({
+      config,
+      db: failingDb,
+      auth: createAuth({ config, db: failingDb, mailer }),
+      mailer,
+    })
+    const response = await failing.request('/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: { origin: config.publicOrigin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'geheim@example.org', password: PASSWORD }),
+    })
+    expect(response.status).toBe(500)
+    expect(log).toHaveBeenCalled()
+    // String() alone would hide the parameters console.error prints with the raw error.
+    const logged = log.mock.calls.map((call) => call.map((part) => inspect(part)).join(' ')).join()
+    expect(logged).toContain('[api] POST /api/auth/sign-in/email failed')
+    expect(logged).not.toContain('geheim')
+  })
+
+  it('refuses a NUL in JSON, which the database cannot store, but not the escaped text of one', async () => {
+    const send = (body: string) =>
+      app.request('/api/auth/sign-up/email', {
+        method: 'POST',
+        headers: { origin: config.publicOrigin, 'content-type': 'application/json' },
+        body,
+      })
+    const signUpAs = (name: string, email: string) =>
+      `{"email":"${email}","password":"${PASSWORD}","name":"${name}"}`
+    const refused = await send(signUpAs('a\\u0000b', 'nul@example.org'))
+    expect(refused.status).toBe(400)
+    expect(await json(refused)).toEqual({ error: 'invalid_request' })
+    expect((await send(signUpAs('a\\\\u0000b', 'kein-nul@example.org'))).status).toBe(200)
+  })
+})
+
+describe('client address', () => {
+  it('counts sign-ins per visitor behind two proxies, whatever address a client claims', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const proxied = { ...config, env: 'production' as const, ipAddressHeaders: ['x-forwarded-for'] }
+    const limited = createApp({
+      config: proxied,
+      db: connection.db,
+      auth: createAuth({ config: proxied, db: connection.db, mailer }),
+      mailer,
+    })
+    const attempt = async (visitor: string, claimed: string) => {
+      const response = await limited.request('/api/auth/sign-in/email', {
+        method: 'POST',
+        headers: {
+          origin: config.publicOrigin,
+          'content-type': 'application/json',
+          'x-forwarded-for': `${claimed}, ${visitor}, 172.18.0.5`,
+          [CLIENT_IP_HEADER]: claimed,
+        },
+        body: JSON.stringify({ email: 'niemand@example.org', password: PASSWORD }),
+      })
+      return response.status
+    }
+    const statuses = []
+    for (let index = 1; index <= 4; index++)
+      statuses.push(await attempt('203.0.113.7', `198.51.100.${index}`))
+    expect(statuses).toEqual([401, 401, 401, 429])
+    expect(await attempt('203.0.113.8', '203.0.113.7')).toBe(401)
+  })
+})
+
+describe('session cookies', () => {
+  it('serves plans from the cached session and passes on the cookies Better Auth renews', async () => {
+    const email = 'cookies@example.org'
+    const token = await registerVerifiedUser(email)
+    // Without the cached session, the answer brings a new one.
+    const renewed = await call('/api/plans', { cookie: token })
+    expect(allCookies(renewed)).toContain('session_data')
+
+    const cookies = allCookies(await signIn(email))
+    expect(cookies).toContain('session_data')
+    await connection.db.delete(sessionTable)
+    expect((await call('/api/plans', { cookie: cookies })).status).toBe(200)
+    // The cache ran out: the session is gone, and the browser is told to forget its cookies.
+    const ended = await call('/api/plans', { cookie: token })
+    expect(ended.status).toBe(401)
+    expect(ended.headers.getSetCookie().some((cookie) => /session_token=;/.test(cookie))).toBe(true)
+  })
+
+  it('refuses a revoked admin session at once, even while it is cached', async () => {
+    const email = 'cookies-admin@example.org'
+    await registerVerifiedUser(email)
+    await connection.db.update(userTable).set({ role: 'admin' }).where(eq(userTable.email, email))
+    const cookies = allCookies(await signIn(email))
+    expect(cookies).toContain('session_data')
+    expect((await call('/api/admin/me', { cookie: cookies })).status).toBe(200)
+
+    await connection.db.delete(sessionTable)
+    expect((await call('/api/admin/me', { cookie: cookies })).status).toBe(404)
+    await connection.db.delete(userTable).where(eq(userTable.email, email))
   })
 })
 
@@ -224,6 +395,7 @@ describe('accounts', () => {
   it('logs paths that carry a secret token without the token', () => {
     expect(loggedPath('/api/auth/reset-password/abc123')).toBe('/api/auth/reset-password/[token]')
     expect(loggedPath('/api/share/abc123')).toBe('/api/share/[token]')
+    expect(loggedPath('/shared/abc123')).toBe('/shared/[token]')
     expect(loggedPath('/calendar/abc123.ics')).toBe('[calendar feed]')
     expect(loggedPath('/api/plans')).toBe('/api/plans')
   })
@@ -356,6 +528,36 @@ describe('plans', () => {
     // A body without a document is a malformed request, not an invalid plan.
     const noDocument = await call('/api/plans', { method: 'POST', cookie, body: {} })
     expect(noDocument.status).toBe(400)
+  })
+
+  it('keeps the limit when many plans are created at once', async () => {
+    const parallel = await registerVerifiedUser('gleichzeitig@example.org')
+    const statuses = await Promise.all(
+      Array.from({ length: 8 }, async () => {
+        const body = { document: planDocument() }
+        return (await call('/api/plans', { method: 'POST', cookie: parallel, body })).status
+      }),
+    )
+    expect(statuses.sort()).toEqual([201, 201, 201, 201, 409, 409, 409, 409])
+  })
+
+  it('stores plans with a large programme up to 5 MB, and reads no body of strangers', async () => {
+    const owner = await registerVerifiedUser('grosser-plan@example.org')
+    const documentOf = (megabytes: number) => ({
+      ...planDocument(),
+      filler: 'x'.repeat(megabytes * 1024 * 1024),
+    })
+    const save = (path: string, method: string, body: unknown, cookie?: string) =>
+      call(path, { method, body, cookie })
+    const created = await save('/api/plans', 'POST', { document: documentOf(2) }, owner)
+    expect(created.status).toBe(201)
+    const { id, revision } = await json<Summary>(created)
+    const update = { document: documentOf(3), revision }
+    expect((await save(`/api/plans/${id}`, 'PUT', update, owner)).status).toBe(200)
+    const tooLarge = { document: documentOf(6) }
+    expect((await save('/api/plans', 'POST', tooLarge, owner)).status).toBe(413)
+    expect((await save('/api/plans', 'POST', tooLarge)).status).toBe(401)
+    expect((await save('/api/admin/presets', 'POST', tooLarge, owner)).status).toBe(404)
   })
 
   it('keeps plans private to their owner', async () => {
@@ -847,6 +1049,24 @@ describe('account data', () => {
     expect(data.sessions.length).toBeGreaterThan(0)
   })
 
+  it('exports role, limits and assistant usage, under a file name in the account’s language', async () => {
+    const email = 'export-english@example.org'
+    const cookie = await registerVerifiedUser(email)
+    const [row] = await connection.db
+      .update(userTable)
+      .set({ locale: 'en', planLimit: 7, unlimitedChat: true })
+      .where(eq(userTable.email, email))
+      .returning({ id: userTable.id })
+    await connection.db.insert(chatUsage).values({ userId: row?.id ?? '', day: '2026-12-01', count: 3 })
+
+    const response = await call('/api/account/export', { cookie })
+    expect(response.headers.get('content-disposition')).toMatch(/filename="study-planner-data-[\d-]+\.json"/)
+    expect(await json(response)).toMatchObject({
+      user: { role: 'user', planLimit: 7, unlimitedChat: true },
+      chatUsage: [{ day: '2026-12-01', count: 3 }],
+    })
+  })
+
   it('deletes the account together with its plans after confirming the password', async () => {
     const email = 'delete@example.org'
     const cookie = await registerVerifiedUser(email)
@@ -968,6 +1188,20 @@ describe('sharing', () => {
       createdAt: null,
       includeGrades: false,
     })
+  })
+
+  it('leaves one working link when several are created at once, and keeps no long history', async () => {
+    const links = await Promise.all(
+      Array.from({ length: 6 }, async () =>
+        json<Created>(await call(`/api/plans/${planId}/share`, { method: 'POST', cookie })),
+      ),
+    )
+    const statuses = await Promise.all(
+      links.map(async ({ token }) => (await call(`/api/share/${token}`)).status),
+    )
+    expect(statuses.filter((status) => status === 200)).toHaveLength(1)
+    const rows = await connection.db.select().from(planShare).where(eq(planShare.planId, planId))
+    expect(rows).toHaveLength(2)
   })
 
   it('never shares results or grades, even when an older client asks for them', async () => {
@@ -1167,6 +1401,24 @@ describe('reminders', () => {
     expect(remindersFor(healthy)).toHaveLength(1)
   })
 
+  it('mails the withdrawal deadline of the longest withdrawal period', async () => {
+    const other = 'erinnerung-frueh@example.org'
+    const otherCookie = await registerVerifiedUser(other)
+    const document = reminderDocument()
+    document.plan.preset = { ...document.plan.preset, withdrawalDaysBeforeExam: 60 }
+    await call('/api/plans', { method: 'POST', cookie: otherCookie, body: { document } })
+    await call('/api/account/notifications', {
+      method: 'PUT',
+      cookie: otherCookie,
+      body: { examReminders: true },
+    })
+    // 63 days before the exam on 15 February: three days before the last day to withdraw.
+    await runReminders({ db: connection.db, mailer, config }, new Date('2026-12-13T12:00:00Z'))
+    expect(remindersFor(other)).toHaveLength(0)
+    await runReminders({ db: connection.db, mailer, config }, new Date('2026-12-14T12:00:00Z'))
+    expect(remindersFor(other)).toHaveLength(1)
+  })
+
   it('lists reminder settings and sent reminders in the account export', async () => {
     const exported = await json<{ notifications: { examReminders: boolean }; reminders: { kind: string }[] }>(
       await call('/api/account/export', { cookie }),
@@ -1315,6 +1567,9 @@ describe('admin', () => {
     })
     expect(sent.status).toBe(200)
     expect(mailer.sent.filter((mail) => mail.to === 'offen@example.org')).toHaveLength(before + 1)
+    // The sign-in page is the one that shows the result to someone who is signed out.
+    const link = linkIn(lastMailTo('offen@example.org').text)
+    expect(link.searchParams.get('callbackURL')).toBe('/sign-in?verified=1')
 
     const verified = await call(`/api/admin/users/${userId}/verification-email`, {
       method: 'POST',
@@ -1368,6 +1623,18 @@ describe('admin', () => {
     ])
     expect(entries[0]).toMatchObject({ targetUserId: userId, adminEmail: 'admin@example.org' })
     expect(JSON.stringify(entries)).not.toContain('nutzer@example.org')
+  })
+
+  it('takes a change back when its audit entry cannot be written', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const pendingId = (await userRow('offen@example.org')).id
+    await connection.db.execute(
+      sql`alter table admin_audit_log add constraint audit_down check (action <> 'delete_user') not valid`,
+    )
+    const deleted = await call(`/api/admin/users/${pendingId}`, { method: 'DELETE', cookie: adminCookie })
+    await connection.db.execute(sql`alter table admin_audit_log drop constraint audit_down`)
+    expect(deleted.status).toBe(500)
+    expect((await userRow('offen@example.org')).id).toBe(pendingId)
   })
 
   it('purges audit entries older than a year', async () => {
@@ -1566,13 +1833,56 @@ describe('admin', () => {
       expect((await upload('/api/admin/presets', 'POST', large)).status).toBe(201)
       const tooLarge = presetFile({ poVersion: 'PO Riesig', notes: 'x'.repeat(6 * 1024 * 1024) })
       expect((await upload('/api/admin/presets', 'POST', tooLarge)).status).toBe(413)
-      expect(
-        (await call('/api/plans', { method: 'POST', cookie: adminCookie, body: { document: large } })).status,
-      ).toBe(413)
     })
   })
 
   describe('superadmin', () => {
+    it('is not made from an account whose address was never confirmed', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const email = 'besetzt@example.org'
+      expect((await signUp(email)).status).toBe(200)
+      const chef = (await userRow(SUPERADMIN.email)).id
+      const setRole = (role: 'admin' | 'superadmin') =>
+        connection.db.update(userTable).set({ role }).where(eq(userTable.id, chef))
+      await setRole('admin')
+      const outcome = await ensureSuperadmin(connection.db, auth, { ...SUPERADMIN, email })
+      const missing = await ensureSuperadmin(connection.db, auth, undefined)
+      const row = await userRow(email)
+      await setRole('superadmin')
+      expect(outcome).toBe('unverified')
+      expect(missing).toBe('missing')
+      expect(row).toMatchObject({ role: 'user', emailVerified: false })
+      expect(log.mock.calls.join()).toContain('Delete that account')
+      expect(await ensureSuperadmin(connection.db, auth, undefined)).toBe('exists')
+    })
+
+    it('leaves no account behind when its password cannot be stored', async () => {
+      const email = 'halb@example.org'
+      await connection.db.execute(
+        sql`alter table account add constraint account_down check (false) not valid`,
+      )
+      const creation = createPasswordAccount(connection.db, auth, {
+        email,
+        name: 'Halb',
+        password: PASSWORD,
+        role: 'admin',
+      }).finally(() => connection.db.execute(sql`alter table account drop constraint account_down`))
+      await expect(creation).rejects.toThrow()
+      expect(await connection.db.select().from(userTable).where(eq(userTable.email, email))).toEqual([])
+    })
+
+    it('gives a new admin the language of whoever creates the account', async () => {
+      const setLocale = (locale: string) =>
+        connection.db.update(userTable).set({ locale }).where(eq(userTable.email, SUPERADMIN.email))
+      await setLocale('en')
+      const body = { email: 'english-admin@example.org', password: PASSWORD }
+      const created = await call('/api/admin/admins', { method: 'POST', cookie: superCookie, body })
+      await setLocale('de')
+      expect(created.status).toBe(201)
+      expect((await userRow(body.email)).locale).toBe('en')
+      await connection.db.delete(userTable).where(eq(userTable.email, body.email))
+    })
+
     it('is created once as a verified password account and never overwritten on later starts', async () => {
       const row = await userRow('chef@example.org')
       expect(row).toMatchObject({ role: 'superadmin', emailVerified: true, name: 'Chef' })
@@ -1766,6 +2076,16 @@ describe('e-mail language', () => {
     expect(lastMailTo('french@example.org').subject).toBe('Bitte bestätige deine E-Mail-Adresse')
     expect((await signUp('ohne-sprache@example.org')).status).toBe(200)
     expect(lastMailTo('ohne-sprache@example.org').subject).toBe('Bitte bestätige deine E-Mail-Adresse')
+
+    const email = 'sprache@example.org'
+    const cookie = await registerVerifiedUser(email)
+    for (const locale of [null, 'x'.repeat(10_000)]) {
+      expect((await call('/api/auth/update-user', { method: 'POST', cookie, body: { locale } })).status).toBe(
+        200,
+      )
+      const [row] = await connection.db.select().from(userTable).where(eq(userTable.email, email))
+      expect(row?.locale).toBe('de')
+    }
   })
 
   it('follows a language change for password reset and reminder e-mails', async () => {
