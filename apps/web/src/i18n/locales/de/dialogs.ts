@@ -158,6 +158,10 @@ export const dialogs = {
     replaceDescription:
       '„{{name}}“ ersetzt deinen aktuellen Plan in diesem Browser. Exportiere den aktuellen Plan vorher, wenn du ihn behalten willst.',
     replace: 'Ersetzen',
+    gradesLost:
+      'Die Noten in dieser Datei sind verschlüsselt und lassen sich hier nicht lesen. Der Plan wird ohne sie importiert. Lesbar sind sie nur auf einem Gerät, auf dem du mit dem Konto angemeldet bist, aus dem die Datei stammt.',
+    withoutGradesTitle: 'Plan ohne Noten importieren?',
+    withoutGrades: 'Ohne Noten importieren',
     failedTitle: 'Import fehlgeschlagen',
     technicalDetails: 'Technische Details',
     announced: 'Plan „{{name}}“ importiert',

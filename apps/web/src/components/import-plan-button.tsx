@@ -3,7 +3,10 @@ import { useNavigate } from '@tanstack/react-router'
 import { Upload } from 'lucide-react'
 import { type ChangeEvent, type ReactNode, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { appGradeKeyring } from '../lib/app-grade-keyring.ts'
+import { createGradeSealer } from '../lib/grade-sealer.ts'
 import { useGuestState, useGuestStore } from '../store/guest-store.ts'
+import { useAccountSync } from './account-sync.tsx'
 import { useAnnounce } from './announcer.tsx'
 import { Button, type ButtonProps } from './ui/button.tsx'
 import { ConfirmDialog, Dialog } from './ui/dialog.tsx'
@@ -26,7 +29,13 @@ export function useImportPlan(): { open: () => void; element: ReactNode } {
   const navigate = useNavigate()
   const announce = useAnnounce()
   const inputRef = useRef<HTMLInputElement>(null)
-  const [pending, setPending] = useState<Plan | null>(null)
+  const { user } = useAccountSync()
+  /** Counts picked files, so a slow read can't overwrite a later one. */
+  const latestRead = useRef(0)
+  /** The plan to import and the one it was offered to replace; another plan opened meanwhile closes the dialog. */
+  const [pending, setPending] = useState<{ plan: Plan; replaces: string | null; gradesLost: boolean } | null>(
+    null,
+  )
   const [error, setError] = useState<{ reason: ParseFailure['reason']; details?: string } | null>(null)
 
   const apply = (next: Plan) => {
@@ -40,21 +49,38 @@ export function useImportPlan(): { open: () => void; element: ReactNode } {
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
+    latestRead.current += 1
+    const read = latestRead.current
 
     let data: unknown
     try {
       data = JSON.parse(await file.text())
     } catch {
-      setError({ reason: 'not_a_plan' })
+      if (read === latestRead.current) setError({ reason: 'not_a_plan' })
       return
     }
+    if (read !== latestRead.current) return
     const result = parseGuestDocument(data)
     if (!result.success) {
       setError({ reason: result.reason, details: result.details })
       return
     }
-    if (plan) setPending(result.document.plan)
-    else apply(result.document.plan)
+    let next = result.document.plan
+    let gradesLost = false
+    if (result.document.encryptedGrades) {
+      // Cut out of an account download: only the account's key on this device reads the grades.
+      const opened = user
+        ? await createGradeSealer(appGradeKeyring)
+            .open(user.id, result.document)
+            .catch(() => null)
+        : null
+      if (read !== latestRead.current) return
+      if (opened) next = opened.plan
+      else gradesLost = true
+    }
+    const current = store.getState().plan
+    if (current || gradesLost) setPending({ plan: next, replaces: current?.id ?? null, gradesLost })
+    else apply(next)
   }
 
   const element = (
@@ -68,16 +94,21 @@ export function useImportPlan(): { open: () => void; element: ReactNode } {
         onChange={onFile}
       />
       <ConfirmDialog
-        open={pending !== null}
+        open={pending !== null && pending.replaces === (plan?.id ?? null)}
         onOpenChange={(open) => {
           if (!open) setPending(null)
         }}
-        title={t('importPlan.replaceTitle')}
-        description={t('importPlan.replaceDescription', { name: pending?.name ?? '' })}
-        confirmLabel={t('importPlan.replace')}
+        title={t(plan ? 'importPlan.replaceTitle' : 'importPlan.withoutGradesTitle')}
+        description={
+          <>
+            {plan ? t('importPlan.replaceDescription', { name: pending?.plan.name ?? '' }) : null}{' '}
+            {pending?.gradesLost ? t('importPlan.gradesLost') : null}
+          </>
+        }
+        confirmLabel={t(plan ? 'importPlan.replace' : 'importPlan.withoutGrades')}
         destructive
         onConfirm={() => {
-          if (pending) apply(pending)
+          if (pending) apply(pending.plan)
         }}
       />
       <Dialog
