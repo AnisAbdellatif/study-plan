@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   stop: vi.fn(),
   endSession: vi.fn(),
   switchTo: vi.fn(async () => true),
+  otherPlanDeleted: vi.fn(),
 }))
 
 vi.mock('../components/account-sync.tsx', async (importOriginal) => ({
@@ -29,6 +30,7 @@ vi.mock('../components/account-sync.tsx', async (importOriginal) => ({
       stop: mocks.stop,
       endSession: mocks.endSession,
       switchTo: mocks.switchTo,
+      otherPlanDeleted: mocks.otherPlanDeleted,
       linkedPlanId: () => 'plan-a',
       getState: () => ({ kind: mocks.syncKind }),
     },
@@ -215,6 +217,15 @@ describe('account page', () => {
     await user.click(section.getByRole('button', { name: 'Zweitstudium öffnen' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/'))
     expect(mocks.switchTo).toHaveBeenCalledWith('plan-b')
+  })
+
+  it('tells the sync when a plan was deleted, so a plan that did not fit can be uploaded', async () => {
+    answers['DELETE /api/plans/plan-b'] = () => new Response(null, { status: 204 })
+    const { user } = renderAt('/account')
+    await user.click(await screen.findByRole('button', { name: 'Zweitstudium löschen' }))
+    expect(mocks.otherPlanDeleted).not.toHaveBeenCalled()
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /löschen/ }))
+    await waitFor(() => expect(mocks.otherPlanDeleted).toHaveBeenCalledOnce())
   })
 
   it('opens one plan at a time, and shows a conflict that came up while saving the open one', async () => {

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   deleteCurrentPlan: vi.fn(async (): Promise<DeleteResult> => ({ status: 'deleted', nextId: null })),
   switchTo: vi.fn(async () => true),
   startNewPlan: vi.fn(async () => true),
+  otherPlanDeleted: vi.fn(),
   remove: vi.fn(async () => {}),
 }))
 
@@ -36,6 +37,7 @@ vi.mock('./account-sync.tsx', async (importOriginal) => ({
       deleteCurrentPlan: mocks.deleteCurrentPlan,
       switchTo: mocks.switchTo,
       startNewPlan: mocks.startNewPlan,
+      otherPlanDeleted: mocks.otherPlanDeleted,
     },
   }),
 }))
@@ -108,6 +110,7 @@ describe('deleting plans from the plan switcher', () => {
     await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith('plan-b'))
     expect(mocks.deleteCurrentPlan).not.toHaveBeenCalled()
     expect(store.getState().plan?.name).toBe('Informatik')
+    expect(mocks.otherPlanDeleted).toHaveBeenCalledOnce()
   })
 
   it('deletes the open plan through the sync and goes to the start page when none is left', async () => {

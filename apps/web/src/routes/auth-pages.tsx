@@ -653,6 +653,7 @@ function AccountPlans() {
     setDeleteError(false)
     try {
       await planApi.remove(target.id)
+      sync.otherPlanDeleted()
       await load()
     } catch {
       setDeleteError(true)

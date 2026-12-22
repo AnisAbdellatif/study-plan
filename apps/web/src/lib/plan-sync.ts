@@ -390,6 +390,12 @@ export class PlanSync {
     return { status: 'deleted', nextId: null }
   }
 
+  /** Another plan was deleted from the account, so a plan that did not fit can be uploaded now. */
+  otherPlanDeleted(): void {
+    if (this.#state.kind === 'no_account_plan' && this.#state.limitReached)
+      this.#set({ kind: 'no_account_plan' })
+  }
+
   /** Resolves `choose` by replacing the browser plan with the account plan. */
   async loadAccountPlan(): Promise<void> {
     const userId = this.#userId

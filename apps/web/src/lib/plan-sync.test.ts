@@ -963,6 +963,8 @@ describe('PlanSync never loses edits', () => {
     store.replacePlan(newPlan('Kein Platz'))
     await settle()
     expect(sync.getState()).toEqual({ kind: 'no_account_plan', limitReached: true })
+    sync.otherPlanDeleted()
+    expect(sync.getState()).toEqual({ kind: 'no_account_plan' })
 
     api.create = create
     const reloaded = new PlanSync({ store, api, grades: sealer(), storage, debounceMs: 0 })

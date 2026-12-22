@@ -101,6 +101,7 @@ export function PlanSwitcher({ plan }: { plan: Plan }) {
     }
     try {
       await planApi.remove(target.id)
+      sync.otherPlanDeleted()
       announce(t('header.deleteDone', { name: target.name }))
     } catch {
       setError(t('plans.deleteError'))
