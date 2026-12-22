@@ -3,6 +3,7 @@
  * writing a feed of single events. Recurrence rules are not expanded: Stud.IP exports every date on its own.
  */
 import { escapeIcsText, foldIcsLine } from '@study-plan/shared'
+import { berlinDate } from '../reminders.ts'
 
 export interface IcsProperty {
   name: string
@@ -54,18 +55,36 @@ export function parseContentLine(line: string): IcsProperty | null {
 export const unescapeText = (value: string): string =>
   value.replace(/\\([\\;,nN])/g, (_match, char: string) => (char === 'n' || char === 'N' ? '\n' : char))
 
+const zoneFormats = new Map<string, Intl.DateTimeFormat | null>()
+
+/** Creating a formatter is slow and a calendar needs its zone for every date. Null for an unknown zone. */
+function zoneFormat(timeZone: string): Intl.DateTimeFormat | null {
+  const known = zoneFormats.get(timeZone)
+  if (known !== undefined) return known
+  let format: Intl.DateTimeFormat | null = null
+  try {
+    format = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    })
+  } catch {
+    // Not a time zone.
+  }
+  // Zone names come from the fetched file, so their number must not grow without end.
+  if (zoneFormats.size >= 100) zoneFormats.clear()
+  zoneFormats.set(timeZone, format)
+  return format
+}
+
 /** The offset of `timeZone` from UTC at `instant`, in minutes. */
 function zoneOffsetMinutes(instant: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(new Date(instant))
+  const parts = zoneFormat(timeZone)?.formatToParts(new Date(instant)) ?? []
   const field = (type: string) => Number(parts.find((part) => part.type === type)?.value)
   const asUtc = Date.UTC(
     field('year'),
@@ -90,25 +109,16 @@ export function zonedTimeToUtc(
   return instant
 }
 
-const isTimeZone = (zone: string): boolean => {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: zone })
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** DATE or DATE-TIME values: UTC (…Z), with a TZID, or floating (read in `defaultZone`). */
-export function parseDateValue(property: IcsProperty, defaultZone: string): number | null {
+/** DATE or DATE-TIME values: UTC (…Z), with a TZID, or floating (read in `defaultZone`), moved by `plusDays`. */
+export function parseDateValue(property: IcsProperty, defaultZone: string, plusDays = 0): number | null {
   const match = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/.exec(property.value.trim())
   if (!match) return null
-  const fields = match.slice(1, 7).map((part) => Number(part ?? 0))
+  const fields = match.slice(1, 7).map((part, index) => Number(part ?? 0) + (index === 2 ? plusDays : 0))
   if (match[7] === 'Z') {
     const [year = 0, month = 1, day = 1, hour = 0, minute = 0, second = 0] = fields
     return Date.UTC(year, month - 1, day, hour, minute, second)
   }
-  const zone = property.params.TZID && isTimeZone(property.params.TZID) ? property.params.TZID : defaultZone
+  const zone = property.params.TZID && zoneFormat(property.params.TZID) ? property.params.TZID : defaultZone
   return zonedTimeToUtc(fields, zone)
 }
 
@@ -118,11 +128,19 @@ export interface ParsedCalendar {
 
 /**
  * The VEVENTs of a calendar. Events without a UID or a readable start are skipped; a missing end means the
- * start (RFC 5545 3.6.1). Returns null when the text is not a calendar at all.
+ * start, or the whole day when the start is a date (RFC 5545 3.6.1). Returns null when the text is not a calendar
+ * or breaks off before its end: the missing dates would look removed.
  */
 export function parseCalendar(text: string, defaultZone = 'Europe/Berlin'): ParsedCalendar | null {
   const lines = unfold(text.replace(/^\uFEFF/, ''))
   if (!lines.some((line) => line.trim().toUpperCase() === 'BEGIN:VCALENDAR')) return null
+  if (
+    lines
+      .findLast((line) => line.trim())
+      ?.trim()
+      .toUpperCase() !== 'END:VCALENDAR'
+  )
+    return null
   const events: IcsEvent[] = []
   let current: IcsProperty[] | null = null
   let depth = 0
@@ -146,7 +164,7 @@ export function parseCalendar(text: string, defaultZone = 'Europe/Berlin'): Pars
       if (property) current.push(property)
     }
   }
-  return { events }
+  return current === null ? { events } : null
 }
 
 function toEvent(properties: IcsProperty[], defaultZone: string): IcsEvent | null {
@@ -158,9 +176,11 @@ function toEvent(properties: IcsProperty[], defaultZone: string): IcsEvent | nul
   const uid = text('UID')
   const startProperty = find('DTSTART')
   const start = startProperty ? parseDateValue(startProperty, defaultZone) : null
-  if (!uid || start === null) return null
+  if (!uid || !startProperty || start === null) return null
   const endProperty = find('DTEND')
   const end = endProperty ? parseDateValue(endProperty, defaultZone) : null
+  const allDay = /^\d{8}$/.test(startProperty.value.trim())
+  const shortest = allDay ? (parseDateValue(startProperty, defaultZone, 1) ?? start) : start
   return {
     uid,
     summary: text('SUMMARY').replace(/\s+/g, ' '),
@@ -168,17 +188,20 @@ function toEvent(properties: IcsProperty[], defaultZone: string): IcsEvent | nul
     location: text('LOCATION').replace(/[ \t]+/g, ' '),
     status: text('STATUS').toUpperCase(),
     start: new Date(start).toISOString(),
-    end: new Date(end !== null && end >= start ? end : start).toISOString(),
+    end: new Date(Math.max(end ?? shortest, shortest)).toISOString(),
   }
 }
 
 const utcStamp = (iso: string): string => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+const dateStamp = (iso: string): string => berlinDate(new Date(iso)).replaceAll('-', '')
 
 export interface FeedEvent {
   uid: string
   summary: string
   start: string
   end: string
+  /** Written as dates in Berlin, so clients show whole days instead of times. */
+  allDay?: boolean
   location?: string
   description?: string
   /** An RFC 7986 CSS colour name. Most clients ignore it in subscriptions; some show it. */
@@ -198,7 +221,7 @@ export interface FeedCalendar {
   events: readonly FeedEvent[]
 }
 
-/** A complete VCALENDAR. Times are written in UTC, so no VTIMEZONE is needed. */
+/** A complete VCALENDAR. Times are written in UTC and whole days as dates, so no VTIMEZONE is needed. */
 export function renderCalendar(calendar: FeedCalendar, now: Date, productId: string): string {
   const stamp = utcStamp(now.toISOString())
   const refresh = `PT${Math.max(15, Math.round(calendar.refreshMinutes))}M`
@@ -227,8 +250,9 @@ export function renderCalendar(calendar: FeedCalendar, now: Date, productId: str
       'BEGIN:VEVENT',
       `UID:${escapeIcsText(event.uid)}`,
       `DTSTAMP:${stamp}`,
-      `DTSTART:${utcStamp(event.start)}`,
-      `DTEND:${utcStamp(event.end)}`,
+      ...(event.allDay
+        ? [`DTSTART;VALUE=DATE:${dateStamp(event.start)}`, `DTEND;VALUE=DATE:${dateStamp(event.end)}`]
+        : [`DTSTART:${utcStamp(event.start)}`, `DTEND:${utcStamp(event.end)}`]),
       `SUMMARY:${escapeIcsText(event.summary)}`,
     )
     if (event.location) lines.push(`LOCATION:${escapeIcsText(event.location)}`)

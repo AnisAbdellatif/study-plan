@@ -10,11 +10,19 @@ import type { IcsEvent } from './ics.ts'
 const CANCELLED_NOTE = /\s*\((?:fällt aus|entfällt|cancell?ed)\)\s*$/i
 /** Longer first segments are part of the title, not a course type. */
 const MAX_KIND_LENGTH = 30
-/** Words that mark a course as the exercise or group part of a subject. */
+/** Stands in for a missing title: names are keys of the student's choices and cannot be empty. */
+const NO_TITLE = '–'
+/** Keys of the student's choices hold 500 characters, for slots together with the times. */
+const MAX_COURSE_LENGTH = 480
+/**
+ * Words that mark a course as the exercise or group part of a subject, with what links them to its name:
+ * "Übung zur Vorlesung Analysis I".
+ */
 const PART_PREFIX =
-  /^(?:übung(?:en)?|uebung(?:en)?|hörsaalübung|saalübung|gruppenübung|großübung|globalübung|tutorium|tutorien|tutorial|exercises?|praktikum|labor)(?=[\s:.–-]|$)[\s:.–-]*/i
-/** "Gruppe 3", "(Gruppe A)", "- Gr. 2" and the like at the end of a title. */
-const GROUP_SUFFIX = /\s*[-–,(]?\s*(?:gruppe|group|gr\.)\s*[\w.]{1,4}\)?\s*$/i
+  /^(?:übung(?:en)?|uebung(?:en)?|hörsaalübung|saalübung|gruppenübung|großübung|globalübung|tutorium|tutorien|tutorial|exercises?|praktikum|labor)(?=[\s:.–-]|$)(?:\s+(?:zu(?:r|m| den| der)?|für|in|for|to|on|of)\s+(?:vorlesung\s+)?|[\s:.–-]*)/i
+/** "Gruppe 3", "(Gruppe A)", "- Gr. 2" and the like at the end of a title, but not "Lie-Gruppen". */
+const GROUP_SUFFIX =
+  /(?:\s*[-–,(]\s*|\s+)(?:(?:gruppe|group)(?:\s+[\w.]{1,4}|\d[\w.]{0,3})|gr\.\s*[\w.]{1,4})\)?\s*$/i
 
 export function splitTitle(summary: string): {
   course: string
@@ -22,8 +30,9 @@ export function splitTitle(summary: string): {
   name: string
   cancelled: boolean
 } {
-  const course = summary.replace(CANCELLED_NOTE, '').trim()
-  const cancelled = course !== summary.trim()
+  const title = summary.replace(CANCELLED_NOTE, '').trim()
+  const cancelled = title !== summary.trim()
+  const course = title.slice(0, MAX_COURSE_LENGTH).trim() || NO_TITLE
   const colon = course.indexOf(': ')
   if (colon > 0 && colon <= MAX_KIND_LENGTH) {
     return { course, kind: course.slice(0, colon).trim(), name: course.slice(colon + 2).trim(), cancelled }
