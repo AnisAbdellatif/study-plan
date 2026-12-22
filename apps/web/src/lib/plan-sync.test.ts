@@ -533,6 +533,27 @@ describe('PlanSync with encrypted grades', () => {
     const stored = api.plans.get('plan-1')?.document
     expect(stored ? planHasGrades(stored.plan) : true).toBe(false)
   })
+
+  it('asks when the plan was edited while its new encryption ran into a newer version', async () => {
+    const api = fakeApi()
+    await api.create(createGuestDocument(graded('Altbestand')))
+    const laptop = device(api)
+    const update = api.update
+    api.update = async (...args) => {
+      api.update = update
+      api.editElsewhere('plan-1', (document) => ({
+        ...document,
+        plan: { ...document.plan, name: 'Vom Handy', updatedAt: nextTime() },
+      }))
+      laptop.store.updatePlan((plan) => ({ ...plan, name: 'Gerade bearbeitet' }))
+      return update(...args)
+    }
+    await laptop.keyring.remember('richtig-langes-passwort', 'user-1')
+    await laptop.sync.start('user-1')
+
+    await vi.waitFor(() => expect(laptop.sync.getState().kind).toBe('choose'))
+    expect(laptop.store.getState().plan?.name).toBe('Gerade bearbeitet')
+  })
 })
 
 describe('PlanSync never loses edits', () => {
@@ -802,6 +823,46 @@ describe('PlanSync never loses edits', () => {
     await reloaded.keepBrowserPlan()
     expect(reloaded.getState().kind).toBe('synced')
     expect(api.plans.get(open)?.name).toBe('Offline bearbeitet')
+  })
+
+  it.each(['keepBrowserPlan', 'loadAccountPlan'] as const)(
+    'ignores a conflict that another tab answered before opening another plan (%s)',
+    async (answer) => {
+      const { api, storage, store, sync, open, other } = await linked()
+      const secondStore = createGuestStore(storage, () => new Date(nextTime()))
+      const second = new PlanSync({ store: secondStore, api, grades: sealer(), storage, debounceMs: 0 })
+      await second.start('user-1')
+      api.editElsewhere(open, (document) => ({
+        ...document,
+        plan: { ...document.plan, name: 'Vom Handy', updatedAt: nextTime() },
+      }))
+      store.updatePlan(rename('Offline bearbeitet'))
+      await settle()
+      secondStore.reload()
+      await settle()
+      expect(sync.getState().kind).toBe('choose')
+      expect(second.getState().kind).toBe('choose')
+
+      await sync.loadAccountPlan()
+      expect(await sync.switchTo(other)).toBe(true)
+      secondStore.reload()
+      await second[answer]()
+
+      expect(api.plans.get(open)?.document.plan.name).toBe('Vom Handy')
+      expect(second.getState().kind).toBe('synced')
+      expect(second.linkedPlanId()).toBe(other)
+      expect(secondStore.getState().plan?.name).toBe('Anderer Plan')
+    },
+  )
+
+  it('says that a plan is saved nowhere once another tab unlinked it', async () => {
+    const { storage, store, sync } = await linked()
+    expect(sync.isInAccount()).toBe(true)
+    storage.removeItem(LINK_KEY)
+    store.updatePlan(rename('Ungesichert'))
+    expect(sync.getState().kind).toBe('no_account_plan')
+    expect(sync.isInAccount()).toBe(false)
+    expect(store.getState().plan?.name).toBe('Ungesichert')
   })
 
   it('keeps asking when deleting the plan of an open conflict fails', async () => {

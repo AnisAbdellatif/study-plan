@@ -231,7 +231,7 @@ export const auth = {
     choosePlan: {
       title: 'Welchen Plan möchtest du behalten?',
       description:
-        'In deinem Konto liegt „{{remote}}“, zuletzt gespeichert am {{time}}. In diesem Browser gibt es „{{local}}“. Der andere Plan wird ersetzt.',
+        'In deinem Konto liegt „{{remote}}“, zuletzt gespeichert am {{time}}. In diesem Browser gibt es „{{local}}“. Der andere Plan geht endgültig verloren.',
       fallbackName: 'einen Plan',
       keepBrowser: 'Plan aus diesem Browser behalten',
       loadAccount: 'Plan aus dem Konto laden',
@@ -239,7 +239,7 @@ export const auth = {
     chooseVersion: {
       title: 'Dieser Plan wurde auf einem anderen Gerät geändert',
       description:
-        'In deinem Konto liegt eine neuere Version von „{{remote}}“, gespeichert am {{time}}. „{{local}}“ in diesem Browser hat Änderungen, die noch nicht im Konto sind. Welche Version möchtest du behalten? Die andere wird ersetzt.',
+        'In deinem Konto liegt eine neuere Version von „{{remote}}“, gespeichert am {{time}}. „{{local}}“ in diesem Browser hat Änderungen, die noch nicht im Konto sind. Welche Version möchtest du behalten? Die andere geht endgültig verloren.',
       keepBrowser: 'Version aus diesem Browser behalten',
       loadAccount: 'Version aus dem Konto laden',
     },

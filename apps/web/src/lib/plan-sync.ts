@@ -147,6 +147,8 @@ export class PlanSync {
   #connected = false
   /** The last plan sent, to recognise our own save when its answer got lost. */
   #sent: Plan | null = null
+  /** The stored link when `choose` was asked; another tab may answer, and open another plan, in the meantime. */
+  #askedAbout: string | null = null
   /** Records that browser storage did not take; they last as long as this page. */
   readonly #unstored = new Map<string, string>()
 
@@ -298,6 +300,11 @@ export class PlanSync {
     return this.#readLink()?.userId ?? this.#read(NEW_PLAN_KEY) ?? this.#readNotUploaded()?.userId ?? null
   }
 
+  /** Whether the browser plan is a copy of one in an account, also while the session can't be checked. */
+  isInAccount(): boolean {
+    return this.#readLink() !== null
+  }
+
   /** Saves the browser plan as a new account plan. When that fails, retry() and later edits try again. */
   async uploadLocal(): Promise<void> {
     if (!this.#userId || !this.#options.store.getState().plan) return
@@ -387,6 +394,7 @@ export class PlanSync {
   async loadAccountPlan(): Promise<void> {
     const userId = this.#userId
     if (this.#state.kind !== 'choose' || !userId) return
+    if (this.#read(LINK_KEY) !== this.#askedAbout) return this.resume()
     try {
       const { remote } = this.#state
       const opened = await this.#open(remote, userId)
@@ -400,6 +408,7 @@ export class PlanSync {
   /** Resolves `choose` by overwriting the account plan with the browser plan. */
   async keepBrowserPlan(): Promise<void> {
     if (this.#state.kind !== 'choose' || !this.#userId) return
+    if (this.#read(LINK_KEY) !== this.#askedAbout) return this.resume()
     const { remote } = this.#state
     // An empty syncedUpdatedAt marks the browser plan as unsaved, so the push below uploads it.
     this.#writeLink({
@@ -458,6 +467,7 @@ export class PlanSync {
 
   #set(state: SyncState): void {
     this.#state = state
+    if (state.kind === 'choose') this.#askedAbout = this.#read(LINK_KEY)
     for (const listener of this.#listeners) listener()
   }
 
@@ -624,7 +634,11 @@ export class PlanSync {
     const { plan } = this.#options.store.getState()
     if (!plan || this.#isSaved()) return
     if (!this.#readLink()) {
-      if (!this.#uploadsNext()) return
+      if (!this.#uploadsNext()) {
+        // Another tab opened a plan that storage did not take, so this one is saved nowhere any more.
+        if (kind === 'synced') this.#set({ kind: 'no_account_plan' })
+        return
+      }
       if (kind !== 'error') {
         void this.#push()
         return
@@ -702,7 +716,8 @@ export class PlanSync {
           this.#pushAgain = true
           return true
         }
-        if (link.resealing === plan.updatedAt) {
+        // The current plan, because it can have been edited since the upload started.
+        if (link.resealing === store.getState().plan?.updatedAt) {
           this.#apply(result.current, opened, userId, 'remote_newer')
           return true
         }

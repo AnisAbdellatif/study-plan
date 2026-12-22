@@ -229,7 +229,7 @@ export const auth = {
     choosePlan: {
       title: 'Which plan do you want to keep?',
       description:
-        'Your account has “{{remote}}”, last saved on {{time}}. This browser has “{{local}}”. The other plan will be replaced.',
+        'Your account has “{{remote}}”, last saved on {{time}}. This browser has “{{local}}”. The other plan is then lost for good.',
       fallbackName: 'a plan',
       keepBrowser: 'Keep the plan from this browser',
       loadAccount: 'Load the plan from your account',
@@ -237,7 +237,7 @@ export const auth = {
     chooseVersion: {
       title: 'This plan was changed on another device',
       description:
-        'Your account has a newer version of “{{remote}}”, saved on {{time}}. “{{local}}” in this browser has changes that aren’t in your account yet. Which version do you want to keep? The other one will be replaced.',
+        'Your account has a newer version of “{{remote}}”, saved on {{time}}. “{{local}}” in this browser has changes that aren’t in your account yet. Which version do you want to keep? The other one is then lost for good.',
       keepBrowser: 'Keep the version from this browser',
       loadAccount: 'Load the version from your account',
     },

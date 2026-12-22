@@ -74,7 +74,7 @@ export function AppHeader({ plan }: { plan: Plan }) {
         announce(t('header.deleteDoneOpened', { name, next: store.getState().plan?.name ?? '' }))
         return
       }
-    } else if ((sessionPending || sessionFailed) && sync.linkedUserId() !== null) {
+    } else if ((sessionPending || sessionFailed) && sync.isInAccount()) {
       // The plan is in an account that can't be reached; removing only this copy would look like deleting it.
       return setDeleteFailed(true)
     } else {
