@@ -16,6 +16,30 @@ export interface GradeSealer {
   open(userId: string, document: GuestDocument): Promise<OpenedDocument>
 }
 
+/**
+ * The account's data download with readable grades. Plans this device can't decrypt stay as the server sent them, so
+ * nothing is missing from the file.
+ */
+export async function openExportedPlans<T extends { plans: { document: GuestDocument }[] }>(
+  data: T,
+  grades: GradeSealer,
+  userId: string,
+): Promise<T> {
+  const plans = await Promise.all(
+    data.plans.map(async (item) => {
+      const { encryptedGrades, ...document } = item.document
+      if (!encryptedGrades) return item
+      try {
+        const { plan } = await grades.open(userId, item.document)
+        return { ...item, document: { ...document, plan } }
+      } catch {
+        return item
+      }
+    }),
+  )
+  return { ...data, plans }
+}
+
 export function createGradeSealer(keyring: GradeKeyring): GradeSealer {
   return {
     async seal(userId, document) {
