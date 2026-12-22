@@ -9,8 +9,9 @@ import {
 } from '@study-plan/shared'
 import { describe, expect, it } from 'vitest'
 import { createScriptedLlm } from '../llm/scripted.ts'
+import { chatBodySchema } from '../routes/chat.ts'
 import { programmeForChat } from './programme.ts'
-import { runChat, systemPrompt } from './run-chat.ts'
+import { MAX_REPLY_LENGTH, runChat, systemPrompt } from './run-chat.ts'
 import { CHAT_TOOLS, executeTool } from './tools.ts'
 
 const preset = presetSchema.parse(
@@ -87,6 +88,17 @@ describe('chat tools', () => {
     expect(result.content).not.toContain('attempts')
   })
 
+  it('finds a module by words that appear in different fields or in another order', () => {
+    const module = programme.modules.find(({ name }) => /^\S+ .*\S+$/.test(name))
+    if (!module) throw new Error('example needs a module name with two words')
+    const words = module.name.split(' ')
+    const found = (query: string) =>
+      call('search_modules', { query }).modules.map(({ code }: { code: string }) => code)
+    expect(found(`${words.at(-1)} ${words[0]}`)).toContain(module.code)
+    expect(found(` ${module.code}  ${words[0]} `)).toEqual([module.code])
+    expect(found(`${words[0]} gibtesnicht`)).toEqual([])
+  })
+
   it('answers mistakes with errors the model can correct', () => {
     expect(call('get_module', { code: 'NOPE' }).error).toContain('Unknown module')
     expect(call('search_modules', { areaId: 'nope' }).error).toContain('Unknown area')
@@ -146,10 +158,10 @@ describe('runChat', () => {
     await expect(asked).rejects.toMatchObject({ name: 'TimeoutError' })
   })
 
-  it('forces an answer without tools when the model keeps calling them', async () => {
+  it('forces an answer without tool calls when the model keeps calling them', async () => {
     const llm = createScriptedLlm([
       (request) =>
-        request.tools
+        request.toolChoice !== 'none'
           ? { toolCalls: [{ id: 'again', name: 'search_modules', arguments: '{}' }] }
           : { content: 'Hier ist meine Antwort.' },
     ])
@@ -160,7 +172,8 @@ describe('runChat', () => {
       locale: 'de',
     })
     expect(answer.reply).toBe('Hier ist meine Antwort.')
-    expect(llm.requests.at(-1)?.tools).toBeUndefined()
+    // The messages contain tool calls, which providers only accept together with the tools.
+    for (const request of llm.requests) expect(request.tools).toEqual(CHAT_TOOLS)
     expect(llm.requests.length).toBe(5)
   })
 
@@ -176,13 +189,46 @@ describe('runChat', () => {
       locale: 'de',
     })
     expect(answer.reply).toBe('Jetzt aber.')
-    expect(recovering.requests.at(-1)?.tools).toBeUndefined()
+    expect(recovering.requests.at(-1)).toMatchObject({ tools: CHAT_TOOLS, toolChoice: 'none' })
     expect(recovering.requests.at(-1)?.messages.at(-1)).toMatchObject({ role: 'user' })
 
     const silent = createScriptedLlm([{ content: '', finishReason: 'length' }])
     await expect(
       runChat({ llm: silent, programme, history: [{ role: 'user', content: 'Hilfe' }], locale: 'de' }),
     ).rejects.toMatchObject({ kind: 'invalid_response', message: expect.stringContaining('length') })
+  })
+})
+
+describe('long answers', () => {
+  const programme = programmeForChat(privatePlan().plan)
+  const ask = (content: string, finishReason: string) =>
+    runChat({
+      llm: createScriptedLlm([{ content, finishReason }]),
+      programme,
+      history: [{ role: 'user', content: 'Hilfe' }],
+      locale: 'de',
+    })
+
+  it('says so when the model ran out of output tokens', async () => {
+    expect((await ask('Erstens und', 'length')).reply).toMatch(/^Erstens und\n\n\(Die Antwort war zu lang/)
+    expect((await ask('Fertig.', 'stop')).reply).toBe('Fertig.')
+  })
+
+  it('accepts the longest answer back as part of the conversation', async () => {
+    const { reply } = await ask('x'.repeat(MAX_REPLY_LENGTH + 1), 'stop')
+    expect(reply).toHaveLength(MAX_REPLY_LENGTH)
+    const accepts = (answer: string, question = 'Und weiter?') =>
+      chatBodySchema.safeParse({
+        planId: crypto.randomUUID(),
+        messages: [
+          { role: 'user', content: 'Hilfe' },
+          { role: 'assistant', content: answer },
+          { role: 'user', content: question },
+        ],
+      }).success
+    expect(accepts(reply)).toBe(true)
+    expect(accepts(`${reply}x`)).toBe(false)
+    expect(accepts('Ja.', 'x'.repeat(4001))).toBe(false)
   })
 })
 
