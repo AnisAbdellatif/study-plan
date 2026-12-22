@@ -1,4 +1,13 @@
-import { createPlanFromPreset, type Plan, setModuleResult } from '@study-plan/shared'
+import {
+  addCustomModule,
+  createPlanFromPreset,
+  groupModuleCodes,
+  moveModule,
+  type Plan,
+  setModuleResult,
+  setSelfStudy,
+  setSemesterKind,
+} from '@study-plan/shared'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -6,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n/index.ts'
 import { createAppRouter } from '../router.tsx'
 import { createGuestStore, GuestStoreContext } from '../store/guest-store.ts'
-import { examplePreset } from '../test/fixtures.ts'
+import { examplePreset, luhPreset } from '../test/fixtures.ts'
 
 function makePlan(): { plan: Plan; code: string; name: string } {
   const base = createPlanFromPreset(examplePreset, {
@@ -104,7 +113,7 @@ describe('print page', () => {
     const { plan } = makePlan()
     renderAt('/print', plan)
     expect(await screen.findByRole('article', { name: 'Study plan' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 3, name: /^Semester 1/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: /^Subject semester 1/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Print' })).toBeInTheDocument()
   })
 
@@ -142,5 +151,78 @@ describe('print page', () => {
       'landscape',
     )
     expect(screen.getByRole('radio', { name: 'Querformat' })).toBeChecked()
+  })
+})
+
+describe.each(['portrait', 'landscape'])('the %s sheet', (orientation) => {
+  const luhPlan = () =>
+    createPlanFromPreset(luhPreset, {
+      id: 'plan-print',
+      startTerm: { season: 'winter', year: 2026 },
+      now: new Date('2026-09-13T10:00:00Z'),
+    })
+  const entryOf = (sheet: HTMLElement, plan: Plan, code: string): HTMLElement => {
+    const name = plan.modules.find((module) => module.code === code)?.name ?? code
+    const entry = within(sheet).getByText(name).closest<HTMLElement>('tr, li')
+    if (!entry) throw new Error(`expected an entry for ${code}`)
+    return entry
+  }
+  const renderSheet = async (plan: Plan) => {
+    renderAt(`/print?orientation=${orientation}`, plan)
+    return screen.findByRole('article', { name: 'Studienverlaufsplan' })
+  }
+
+  it('gives a leave semester its kind and no Fachsemester number', async () => {
+    const sheet = await renderSheet(setSemesterKind(luhPlan(), 's2', 'leave'))
+    const titles = within(sheet)
+      .getAllByRole('heading', { level: 3 })
+      .map((heading) => heading.textContent ?? '')
+      .filter((title) => /semester/.test(title))
+    expect(titles[1]).toMatch(/^Urlaubssemester/)
+    expect(titles[2]).toMatch(/^2\. Fachsemester/)
+  })
+
+  it('marks areas, self-study, groups and own modules in text', async () => {
+    const custom = addCustomModule(luhPlan(), {
+      name: 'Quanteninformatik',
+      credits: 5,
+      grading: 'graded',
+      countsTowardAverage: true,
+      offering: 'both',
+      areaId: 'vertiefung-informatik',
+    })
+    let plan = moveModule(custom.plan, custom.code, 's5')
+    plan = groupModuleCodes(moveModule(moveModule(plan, 'VI-AI1', 's5'), 'VI-BSB', 's5'), [
+      'VI-AI1',
+      'VI-BSB',
+    ])
+    plan = setSelfStudy(plan, 'GI-GDS', true)
+    const sheet = await renderSheet(plan)
+    expect(entryOf(sheet, plan, custom.code)).toHaveTextContent('eigenes Modul')
+    expect(entryOf(sheet, plan, 'GI-GDS')).toHaveTextContent('zählt nicht')
+    expect(entryOf(sheet, plan, 'VI-AI1')).toHaveTextContent('Einer von 2 · zählt als 5 LP')
+    expect(within(entryOf(sheet, plan, 'GI-GDS')).getByText('A')).toBeInTheDocument()
+    expect(within(entryOf(sheet, plan, custom.code)).getByText('F')).toBeInTheDocument()
+    expect(within(sheet).getAllByText('F').length).toBeGreaterThan(3)
+  })
+
+  it('shows the result the examination rules pick', async () => {
+    const base = luhPlan()
+    const plan: Plan = {
+      ...base,
+      rules: { ...base.rules, attemptSelection: 'latest' },
+      modules: base.modules.map((module) =>
+        module.code === 'GI-GDS'
+          ? {
+              ...module,
+              attempts: [
+                { attemptNo: 1, result: 'passed', grade: 1.3 },
+                { attemptNo: 2, result: 'passed', grade: 2.7 },
+              ],
+            }
+          : module,
+      ),
+    }
+    expect(entryOf(await renderSheet(plan), plan, 'GI-GDS')).toHaveTextContent('2,7')
   })
 })

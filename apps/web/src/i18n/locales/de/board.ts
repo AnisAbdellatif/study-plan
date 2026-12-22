@@ -119,6 +119,7 @@ export const board = {
       'Antworten sind unverbindlich und können Fehler enthalten. Maßgeblich sind Prüfungsordnung und Modulhandbuch.',
   },
   storage: {
+    accountLoadFailed: 'Dein Plan konnte gerade nicht aus dem Konto geladen werden.',
     goneFromAccount:
       'Dieser Plan wurde in deinem Konto gelöscht, zum Beispiel auf einem anderen Gerät. Er liegt nur noch in diesem Browser. Du kannst ihn wieder im Konto sichern oder als Datei exportieren.',
     unreadable:
@@ -419,6 +420,7 @@ export const board = {
       groupAverage: 'Schnitt {{mean}}',
       noGradeInGroup: 'In diesem Bereich hast du noch keine benotete Prüfung bestanden.',
       roundedInto: 'Dieser Bereich geht mit {{grade}} in die weitere Rechnung ein.',
+      roundedRoot: 'Dieser Durchschnitt wird zuerst auf {{grade}} gerundet.',
       otherModules_one: '{{count}} weiteres Modul zählt (noch) nicht',
       otherModules_other: '{{count}} weitere Module zählen (noch) nicht',
       combineHeadingRoot: 'So ergibt sich die Gesamtnote',
@@ -580,6 +582,10 @@ export const board = {
     registered: 'als angemeldet eingetragen',
     absent: 'als nicht erschienen eingetragen',
     withdrawn: 'Abmeldung eingetragen',
+    examDateSet: 'Prüfungstermin {{date}} eingetragen',
+    examDateRemoved: 'Prüfungstermin entfernt',
+    recognitionSaved: 'Anerkennung gespeichert',
+    recognitionRemoved: 'Anerkennung entfernt',
     placeholderAdded: 'Platzhalter für {{area}} im {{column}} eingeplant',
     placeholderMoved: 'Platzhalter für {{area}} nach {{column}} verschoben',
     placeholderRemoved: 'Platzhalter für {{area}} entfernt',

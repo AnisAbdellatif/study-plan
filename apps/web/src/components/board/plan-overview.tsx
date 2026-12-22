@@ -9,15 +9,17 @@ import {
   type PlanSummary,
   placeholderCredits,
 } from '@study-plan/shared'
+import type { TFunction } from 'i18next'
 import { Check } from 'lucide-react'
 import type { CSSProperties } from 'react'
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { currentLocale } from '../../i18n/index.ts'
 import { areaTone, moduleTone, NEUTRAL_TONE } from '../../lib/area-colors.ts'
 import { cn } from '../../lib/cn.ts'
 import { examKindLabels } from '../../lib/exam-kinds.ts'
 import { DEGREE_LABEL, formatCredits, formatGrade } from '../../lib/format.ts'
+import { areaMark, areaOf, moduleGroupInfos, subjectSemesters } from './plan-overview-labels.ts'
 
 export interface PlanOverviewProps {
   plan: Plan
@@ -77,19 +79,21 @@ function useFitUnit(deps: unknown) {
 }
 
 /** "2V+2Ü" when every course has hours and a short type, otherwise "4 SWS", or nothing. */
-function teachingHours(module: PlanModule): string | null {
+function teachingHours(module: PlanModule, t: TFunction<'board'>): string | null {
   const courses = module.details?.courses ?? []
   if (courses.length > 0 && courses.every((course) => course.sws !== undefined && course.type.length <= 3)) {
     return courses.map((course) => `${formatCredits(course.sws ?? 0)}${course.type}`).join('+')
   }
-  if (module.details?.sws !== undefined) return `${formatCredits(module.details.sws)} SWS`
+  if (module.details?.sws !== undefined)
+    return t('details.swsValue', { sws: formatCredits(module.details.sws) })
   return null
 }
 
-function ResultMark({ module, passThreshold }: { module: PlanModule; passThreshold: number }) {
+function ResultMark({ module, rules }: { module: PlanModule; rules: Plan['rules'] }) {
   const { t } = useTranslation('board')
-  const result = currentResult(module)
-  if (result.kind !== 'passed' && !(result.kind === 'graded' && result.grade <= passThreshold)) return null
+  const result = currentResult(module, rules)
+  if (result.kind !== 'passed' && !(result.kind === 'graded' && result.grade <= rules.passThreshold))
+    return null
   // Only an icon: the overview stays in the page for printing, and the board card already shows the result as text.
   const label =
     result.kind === 'graded' ? `${t('card.gradeSr')} ${formatGrade(result.grade)}` : t('card.passed')
@@ -107,7 +111,7 @@ export function PlanOverview({ plan, summary }: PlanOverviewProps) {
   const locale = currentLocale()
   const label = plan.preset.creditLabel
 
-  const { stacks, unplanned, hasNeutral } = useMemo(() => {
+  const { stacks, unplanned, hasNeutral, groups, numbers } = useMemo(() => {
     const byCode = new Map(plan.modules.map((m) => [m.code, m]))
     const estimates = placeholderCredits(plan)
     const areaNames = new Map(plan.areas.map((area) => [area.id, area.name]))
@@ -141,13 +145,20 @@ export function PlanOverview({ plan, summary }: PlanOverviewProps) {
     // Same count as the board's backlog: options of choice areas are not open work.
     const optionCodes = new Set([...choiceOptionCodes(plan).values()].flat())
     const unplanned = plan.backlog.filter((code) => byCode.has(code) && !optionCodes.has(code)).length
-    return { stacks, unplanned, hasNeutral }
+    return {
+      stacks,
+      unplanned,
+      hasNeutral,
+      groups: moduleGroupInfos(plan),
+      numbers: subjectSemesters(plan),
+    }
   }, [plan])
 
   const columns = plan.semesters.length
   // Row 1 holds the headers, row 2 one stack of cards per semester, row 3 the totals.
   const gridStyle = { '--overview-cols': columns } as CSSProperties
   const gridRef = useFitUnit(stacks)
+  const headerId = useId()
 
   return (
     <section
@@ -172,112 +183,153 @@ export function PlanOverview({ plan, summary }: PlanOverviewProps) {
         </p>
       </header>
 
-      <div className="overflow-x-auto pb-1 print:overflow-visible print:pb-0">
+      {/* biome-ignore lint/a11y/useSemanticElements: only a scroll area, the section around it is the landmark */}
+      <div
+        role="region"
+        aria-label={t('view.overview')}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: nothing inside is focusable, so keyboard users scroll it here
+        tabIndex={0}
+        className="overflow-x-auto pb-1 focus-visible:outline-2 focus-visible:outline-indigo-500 print:overflow-visible print:pb-0"
+      >
         <div
           ref={gridRef}
           style={gridStyle}
           className="grid grid-cols-[repeat(var(--overview-cols),minmax(10rem,1fr))] grid-rows-[auto_1fr_auto] gap-x-2 gap-y-1 [--overview-gap:0.25rem] [--overview-lp:max(0.75rem,var(--overview-fit,0px))] print:grid-cols-[repeat(var(--overview-cols),minmax(0,1fr))] print:gap-x-1 print:gap-y-0.5 print:[--overview-gap:0.125rem] print:[--overview-lp:0.5rem]"
         >
-          {plan.semesters.map((semester, index) => (
-            <div
-              key={`head-${semester.id}`}
-              data-testid="overview-header"
-              style={{ gridColumn: index + 1, gridRow: 1 }}
-              className="border-b-2 border-zinc-300 pb-1 text-center dark:border-zinc-700"
-            >
-              {/* Not a heading: the board's columns already own "1. Semester" headings on the same page. */}
-              <p className="text-sm font-semibold print:text-[9pt]">
-                {t('overview.semester', { number: index + 1 })}
-              </p>
-              <p className="text-xs text-zinc-600 print:text-[7pt] dark:text-zinc-400">
-                {formatTerm(addTerms(plan.startTerm, index), locale)}
-              </p>
-            </div>
-          ))}
-
-          {stacks.map((stack, index) => (
-            <div
-              key={`stack-${plan.semesters[index]?.id ?? index}`}
-              data-testid="overview-column"
-              style={{ gridColumn: index + 1, gridRow: 2 }}
-              className="flex min-w-0 flex-col gap-(--overview-gap)"
-            >
-              {stack.map((block) => {
-                const placement = blockHeight(block.credits)
-                if (block.kind === 'placeholder') {
-                  const tone = areaTone(plan, block.areaId)
-                  return (
-                    <div
-                      key={block.key}
-                      data-testid="overview-placeholder"
-                      data-overview-credits={heightCredits(block.credits)}
-                      style={placement}
-                      className={cn(
-                        'flex min-w-0 break-inside-avoid flex-col items-center justify-center rounded-md border border-dashed border-zinc-500/60 px-2 py-1 text-xs leading-snug print:rounded-sm print:px-1 print:py-0.5 print:text-[7pt] dark:border-zinc-400/60',
-                        tone.soft,
-                      )}
-                    >
-                      <div data-overview-content className="flex w-full flex-col text-center">
-                        <span className="font-semibold">{t('overview.placeholder')}</span>
-                        <span className={tone.text}>{block.areaName}</span>
-                        <span className="text-zinc-700 dark:text-zinc-300">
-                          {t('placeholder.estimate', { credits: formatCredits(block.credits), label })}
-                        </span>
-                      </div>
-                    </div>
-                  )
-                }
-                const { module } = block
-                const tone = moduleTone(plan, module.code)
-                const hours = teachingHours(module)
-                const exams = examKindLabels(module)
-                const people = module.details?.lecturers ?? module.details?.responsible ?? []
-                return (
-                  <div
-                    key={block.key}
-                    data-testid="overview-module"
-                    data-overview-credits={heightCredits(block.credits)}
-                    style={placement}
-                    className={cn(
-                      // Equal side padding keeps the text centred next to the corner check mark.
-                      'relative flex min-w-0 break-inside-avoid flex-col items-center justify-center rounded-md border border-zinc-900/10 px-5 py-1 text-xs leading-snug print:rounded-sm print:px-3.5 print:py-0.5 print:text-[7pt] dark:border-white/10',
-                      tone.strong,
-                    )}
-                  >
-                    <div data-overview-content className="flex w-full flex-col text-center">
-                      <span className="font-semibold">{module.name}</span>
-                      <span className="text-zinc-700 dark:text-zinc-300">
-                        ({hours ? `${hours}, ` : ''}
-                        {formatCredits(module.credits)} {label}
-                        {exams.length > 0 ? `, ${exams.join(' / ')}` : ''},{' '}
-                        {t(module.countsTowardAverage ? 'card.countsShort' : 'card.notCountedShort')})
-                      </span>
-                      {people.length > 0 && (
-                        <span className="text-zinc-700 dark:text-zinc-300">{people.join(', ')}</span>
-                      )}
-                    </div>
-                    <ResultMark module={module} passThreshold={plan.rules.passThreshold} />
-                  </div>
-                )
-              })}
-            </div>
-          ))}
-
+          {/* Read semester by semester; "contents" leaves the placement in rows and columns to the grid. */}
           {plan.semesters.map((semester, index) => {
+            const number = numbers[index] ?? null
             const info = summary.semesters[index]
             const credits = formatCredits(info?.credits ?? 0)
             const estimate = info?.placeholderCredits ?? 0
             return (
-              <p
-                key={`total-${semester.id}`}
-                data-testid="overview-total"
-                style={{ gridColumn: index + 1, gridRow: 3 }}
-                className="mt-1 border-t-2 border-zinc-300 pt-1 text-center text-sm font-semibold tabular-nums print:text-[8pt] dark:border-zinc-700"
+              // biome-ignore lint/a11y/useSemanticElements: a fieldset cannot take part in the grid
+              <div
+                key={semester.id}
+                role="group"
+                aria-labelledby={`${headerId}-${index}`}
+                className="contents"
               >
-                {estimate > 0
-                  ? t('columns.creditsWithEstimate', { credits, estimate: formatCredits(estimate), label })
-                  : t('overview.credits', { credits, label })}
-              </p>
+                <div
+                  id={`${headerId}-${index}`}
+                  data-testid="overview-header"
+                  style={{ gridColumn: index + 1, gridRow: 1 }}
+                  className="border-b-2 border-zinc-300 pb-1 text-center dark:border-zinc-700"
+                >
+                  {/* Not a heading: the board's columns already own "1. Semester" headings on the same page. */}
+                  <p className="text-sm font-semibold print:text-[9pt]">
+                    {number === null ? t('semesterMenu.kinds.leave') : t('overview.semester', { number })}
+                  </p>
+                  <p className="text-xs text-zinc-600 print:text-[7pt] dark:text-zinc-400">
+                    {formatTerm(addTerms(plan.startTerm, index), locale)}
+                  </p>
+                </div>
+                <div
+                  data-testid="overview-column"
+                  style={{ gridColumn: index + 1, gridRow: 2 }}
+                  className="flex min-w-0 flex-col gap-(--overview-gap)"
+                >
+                  {(stacks[index] ?? []).map((block) => {
+                    const placement = blockHeight(block.credits)
+                    if (block.kind === 'placeholder') {
+                      const tone = areaTone(plan, block.areaId)
+                      return (
+                        <div
+                          key={block.key}
+                          data-testid="overview-placeholder"
+                          data-overview-credits={heightCredits(block.credits)}
+                          style={placement}
+                          className={cn(
+                            'flex min-w-0 break-inside-avoid flex-col items-center justify-center rounded-md border border-dashed border-zinc-500/60 px-2 py-1 text-xs leading-snug print:rounded-sm print:px-1 print:py-0.5 print:text-[7pt] dark:border-zinc-400/60',
+                            tone.soft,
+                          )}
+                        >
+                          <div data-overview-content className="flex w-full flex-col text-center">
+                            <span className="font-semibold">{t('overview.placeholder')}</span>
+                            <span className={tone.text}>{block.areaName}</span>
+                            <span className="text-zinc-700 dark:text-zinc-300">
+                              {t('placeholder.estimate', { credits: formatCredits(block.credits), label })}
+                            </span>
+                          </div>
+                        </div>
+                      )
+                    }
+                    const { module } = block
+                    const tone = moduleTone(plan, module.code)
+                    const hours = teachingHours(module, t)
+                    const exams = examKindLabels(module)
+                    const area = areaOf(plan, module.code)
+                    const group = groups.get(module.code)
+                    const people = module.details?.lecturers ?? module.details?.responsible ?? []
+                    return (
+                      <div
+                        key={block.key}
+                        data-testid="overview-module"
+                        data-overview-credits={heightCredits(block.credits)}
+                        style={placement}
+                        className={cn(
+                          // Equal side padding keeps the text centred next to the corner check mark.
+                          'relative flex min-w-0 break-inside-avoid flex-col items-center justify-center rounded-md border border-zinc-900/10 px-5 py-1 text-xs leading-snug print:rounded-sm print:px-3.5 print:py-0.5 print:text-[7pt] dark:border-white/10',
+                          tone.strong,
+                        )}
+                      >
+                        <div data-overview-content className="flex w-full flex-col text-center">
+                          <span className="font-semibold">{module.name}</span>
+                          <span className="text-zinc-700 dark:text-zinc-300">
+                            ({hours ? `${hours}, ` : ''}
+                            {formatCredits(module.credits)} {label}
+                            {exams.length > 0 ? `, ${exams.join(' / ')}` : ''},{' '}
+                            {t(
+                              module.selfStudy
+                                ? 'card.selfStudyShort'
+                                : module.countsTowardAverage
+                                  ? 'card.countsShort'
+                                  : 'card.notCountedShort',
+                            )}
+                            )
+                          </span>
+                          {group ? (
+                            <span className="font-medium">
+                              {t('card.group', {
+                                size: group.size,
+                                credits: formatCredits(group.credits),
+                                label,
+                              })}
+                            </span>
+                          ) : null}
+                          {people.length > 0 && (
+                            <span className="text-zinc-700 dark:text-zinc-300">{people.join(', ')}</span>
+                          )}
+                        </div>
+                        {area ? (
+                          <>
+                            <span
+                              aria-hidden
+                              className={cn(
+                                'absolute top-1 left-1.5 text-[10px] leading-none font-semibold print:top-0.5 print:left-1 print:text-[6pt]',
+                                tone.text,
+                              )}
+                            >
+                              {areaMark(plan, area.id)}
+                            </span>
+                            <span className="sr-only">{area.name}</span>
+                          </>
+                        ) : null}
+                        <ResultMark module={module} rules={plan.rules} />
+                      </div>
+                    )
+                  })}
+                </div>
+                <p
+                  data-testid="overview-total"
+                  style={{ gridColumn: index + 1, gridRow: 3 }}
+                  className="mt-1 border-t-2 border-zinc-300 pt-1 text-center text-sm font-semibold tabular-nums print:text-[8pt] dark:border-zinc-700"
+                >
+                  {estimate > 0
+                    ? t('columns.creditsWithEstimate', { credits, estimate: formatCredits(estimate), label })
+                    : t('overview.credits', { credits, label })}
+                </p>
+              </div>
             )
           })}
         </div>
@@ -291,6 +343,9 @@ export function PlanOverview({ plan, summary }: PlanOverviewProps) {
           {plan.areas.map((area) => (
             <li key={area.id} className="inline-flex items-center gap-1.5">
               <span aria-hidden="true" className={cn('size-2.5 rounded-full', areaTone(plan, area.id).dot)} />
+              <span aria-hidden="true" className="font-semibold">
+                {areaMark(plan, area.id)}
+              </span>
               {area.name}
             </li>
           ))}
