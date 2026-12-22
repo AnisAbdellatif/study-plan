@@ -1,9 +1,9 @@
 import { isModulePassed } from '../engine/progress.ts'
 import { toHalves } from '../engine/units.ts'
 import { type Prerequisite, prerequisiteCodes } from '../schema/preset.ts'
-import { inactiveAreaIds } from './area-choices.ts'
+import { heldBackModuleCodes, inactiveAreaIds } from './area-choices.ts'
 import { attemptStatus } from './attempts.ts'
-import { countedCreditHalves } from './counted-credits.ts'
+import { countedCreditHalves, lapsedCodes } from './counted-credits.ts'
 import { placeholderCredits } from './placeholders.ts'
 import { countsForDegree, type Plan } from './plan.ts'
 import { addTerms, type Term } from './terms.ts'
@@ -13,8 +13,8 @@ export type PrerequisiteBlockReason = 'semester_over' | 'exhausted'
 
 export interface ValidationOptions {
   /**
-   * Zero-based index of the semester running now (see `semesterIndexAt`). Needed to tell that a prerequisite's
-   * semester is over; without it only exhausted attempts are detected.
+   * Zero-based index of the semester running now (see `semesterIndexAt`). Needed to tell that the semester of a
+   * prerequisite or of planned credits is over; without it only exhausted attempts are detected.
    */
   currentSemesterIndex?: number
 }
@@ -44,7 +44,7 @@ export type PlanIssue =
       code: string
       semesterId: string
       required: number
-      /** Credits passed or planned in earlier semesters. */
+      /** Credits passed, or planned in earlier semesters that are not over yet. */
       available: number
     }
   | { kind: 'attempts_exhausted'; severity: 'warning'; code: string; maxAttempts: number }
@@ -109,6 +109,8 @@ export function validatePlan(plan: Plan, options: ValidationOptions = {}): PlanI
   const estimates = placeholderCredits(plan)
   // Self-study modules count nowhere and a group of undecided options counts once.
   const counted = countedCreditHalves(plan)
+  const lapsed = lapsedCodes(plan, current)
+  const stillCounted = countedCreditHalves(plan, lapsed)
 
   /** Null while the prerequisite can still be passed before the module's semester. */
   const blockReason = (code: string): PrerequisiteBlockReason | null => {
@@ -195,11 +197,12 @@ export function validatePlan(plan: Plan, options: ValidationOptions = {}): PlanI
         let halves = 0
         for (const other of plan.modules) {
           if (other.code !== code && doneBefore(other.code) && countsForDegree(other))
-            halves += counted.get(other.code) ?? 0
+            halves += stillCounted.get(other.code) ?? 0
         }
         // Placeholders in earlier semesters stand for modules the student will choose there.
         plan.semesters.slice(0, index).forEach((earlier) => {
-          for (const id of earlier.moduleCodes) halves += toHalves(estimates.get(id) ?? 0)
+          for (const id of earlier.moduleCodes)
+            if (!lapsed.has(id)) halves += toHalves(estimates.get(id) ?? 0)
         })
         if (halves < toHalves(module.requiresCredits)) {
           issues.push({
@@ -290,15 +293,25 @@ export function validatePlan(plan: Plan, options: ValidationOptions = {}): PlanI
     }
   }
 
+  // A module that an area that applies lists too is no sign of a second pick.
+  const heldBack = heldBackModuleCodes(plan.areas, plan)
+  const areasById = new Map(plan.areas.map((area) => [area.id, area]))
+  const takenIn = (areaId: string): string[] => [
+    ...(areasById.get(areaId)?.moduleCodes ?? []).filter(
+      (code) => heldBack.has(code) && placedOrPassed.has(code) && (counted.get(code) ?? 0) > 0,
+    ),
+    ...(plan.placeholders ?? [])
+      .filter((placeholder) => placeholder.areaId === areaId && (estimates.get(placeholder.id) ?? 0) > 0)
+      .map((placeholder) => placeholder.id),
+  ]
   for (const choice of plan.areaChoices ?? []) {
     const chosenAreaId = plan.chosenAreas?.[choice.id]
-    const used = choice.areaIds.filter((areaId) => (plannedByArea.get(areaId) ?? 0) > 0)
-    const conflicting =
-      chosenAreaId === undefined
-        ? used.length > 1
-          ? used
-          : []
-        : used.filter((areaId) => areaId !== chosenAreaId)
+    const taken = new Map(choice.areaIds.map((areaId) => [areaId, new Set(takenIn(areaId))]))
+    const used = choice.areaIds.filter((areaId) => areaId !== chosenAreaId && taken.get(areaId)?.size)
+    // Before a pick, everything taken may still belong to one area.
+    const all = new Set([...taken.values()].flatMap((codes) => [...codes]))
+    const fitsOneArea = [...taken.values()].some((codes) => codes.size === all.size)
+    const conflicting = chosenAreaId === undefined && fitsOneArea ? [] : used
     if (conflicting.length > 0) {
       issues.push({
         kind: 'area_choice_conflict',

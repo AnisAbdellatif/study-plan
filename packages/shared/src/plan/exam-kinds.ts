@@ -13,14 +13,17 @@ export type ExamKind = (typeof EXAM_KINDS)[number]
 // Checked per form; a form like "Klausur oder mündliche Prüfung" yields several kinds. German and English terms,
 // because exam forms stay in the language of the catalog.
 const PATTERNS: Record<ExamKind, RegExp> = {
-  // Only explicit written terms: a bare "exam" also appears in "oral examination".
-  written: /klausur|schriftliche\s+prüfung|written\s+(exam|test)|\bwritten\b/i,
+  // Only explicit written terms: a bare "exam" also appears in "oral examination". A "schriftliche Ausarbeitung" or
+  // "written report" is a paper.
+  written:
+    /klausur|schriftlich\w*\s*(?:(?:\/|,|oder|und|bzw\.?)\s*(?:mündlich|muendlich|praktisch)|\S*pr(?:ü|ue)fung|[()]|$)|\bwritten\b(?!\s+(?:elaboration|report|paper|assignment|thesis))/i,
   oral: /mündlich|muendlich|\boral\b|kolloquium|colloquium/i,
   project: /projekt|project/i,
   presentation: /referat|vortrag|präsentation|presentation|\btalk\b/i,
   paper:
-    /hausarbeit|seminararbeit|studienarbeit|ausarbeitung|\bbericht|protokoll|essay|\breport\b|\bpaper\b|bachelorarbeit|masterarbeit|abschlussarbeit|thesis/i,
-  practical: /labor|laboratory|\blab\b|praktische\s+prüfung|practical|experiment|programmieraufgabe/i,
+    /hausarbeit|seminararbeit|studienarbeit|ausarbeitung|bericht|protokoll|essay|\breport\b|\belaboration\b|\bpaper\b|bachelorarbeit|masterarbeit|abschlussarbeit|thesis/i,
+  // Not inside "Kollaboration" or "elaboration".
+  practical: /\blabor|labor\b|\blab\b|praktische\s+prüfung|practical|experiment|programmieraufgabe/i,
   portfolio: /portfolio/i,
 }
 
@@ -34,7 +37,7 @@ export function examKinds(forms: readonly string[] | undefined): ExamKind[] {
   for (const form of forms) {
     for (const kind of EXAM_KINDS) {
       // "Projektarbeit" is a project, not also a paper.
-      if (kind === 'paper' && /projektarbeit|project\s+report/i.test(form)) continue
+      if (kind === 'paper' && /projekt(?:arbeit|bericht)|project\s+report/i.test(form)) continue
       if (PATTERNS[kind].test(form)) found.add(kind)
     }
   }

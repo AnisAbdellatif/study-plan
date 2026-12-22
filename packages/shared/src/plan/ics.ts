@@ -18,6 +18,13 @@ export const escapeIcsText = (value: string): string =>
 
 const compactDate = (isoDate: string): string => isoDate.replaceAll('-', '')
 
+/**
+ * The same event keeps its UID when the date moves, so a calendar updates it instead of adding a second one. The code
+ * comes from the programme file and is encoded, because a line break in it would start a new calendar line.
+ */
+const eventUid = (event: DeadlineEvent): string =>
+  `${event.kind}-${encodeURIComponent(event.code.replace(/\p{Surrogate}/gu, '_'))}@study-plan`
+
 const utcStamp = (date: Date): string =>
   date
     .toISOString()
@@ -60,7 +67,7 @@ export function createIcs(events: readonly DeadlineEvent[], options: IcsOptions)
   for (const event of events) {
     lines.push(
       'BEGIN:VEVENT',
-      `UID:${event.kind}-${event.code}-${compactDate(event.date)}@study-plan`,
+      `UID:${eventUid(event)}`,
       `DTSTAMP:${stamp}`,
       `DTSTART;VALUE=DATE:${compactDate(event.date)}`,
       `DTEND;VALUE=DATE:${compactDate(addDays(event.date, 1))}`,

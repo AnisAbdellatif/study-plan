@@ -1,4 +1,5 @@
-import { type Preset, presetSchema } from '../schema/preset.ts'
+import { PLACEHOLDER_PREFIX } from '../plan/plan.ts'
+import { type Preset, prerequisiteCodes, presetSchema, walkAggregation } from '../schema/preset.ts'
 import { tidyCatalogText, tidyModuleDetails } from '../schema/text.ts'
 
 /** What the student tells us before generating the prompt. Their names win over what the LLM returns. */
@@ -28,7 +29,13 @@ export interface CustomPresetFailure {
 }
 
 export type CustomPresetResult =
-  | { success: true; preset: Preset; warnings: CustomPresetWarning[] }
+  | {
+      success: true
+      preset: Preset
+      warnings: CustomPresetWarning[]
+      /** Graded modules that should count toward the average but are missing from the grade calculation. */
+      notInAverage?: string[]
+    }
   | CustomPresetFailure
 
 const UMLAUTS: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss' }
@@ -135,8 +142,41 @@ export function parseCustomPreset(
       issues: result.error.issues.map((issue) => ({ path: formatPath(issue.path), message: issue.message })),
     }
   }
+  const issues = codeIssues(result.data)
+  if (issues.length > 0) return { success: false, reason: 'invalid_preset', issues }
   const preset = tidyTexts(result.data)
-  return { success: true, preset, warnings: presetWarnings(preset) }
+  const aggregated = new Set([...walkAggregation(preset.gradeRules.aggregation)].map(({ code }) => code))
+  const notInAverage = preset.modules
+    .filter(
+      (module) => module.grading === 'graded' && module.countsTowardAverage && !aggregated.has(module.code),
+    )
+    .map((module) => module.code)
+  return {
+    success: true,
+    preset,
+    warnings: presetWarnings(preset),
+    ...(notInAverage.length > 0 ? { notInAverage } : {}),
+  }
+}
+
+/** Checked here and not in the schema, which also reads presets and plans saved before. */
+function codeIssues(preset: Preset): CustomPresetIssue[] {
+  return preset.modules.flatMap((module, index) => {
+    const issues: CustomPresetIssue[] = []
+    if (module.code.startsWith(PLACEHOLDER_PREFIX)) {
+      issues.push({
+        path: formatPath(['modules', index, 'code']),
+        message: `Module codes must not start with "${PLACEHOLDER_PREFIX}"`,
+      })
+    }
+    if (module.prerequisites?.some((prerequisite) => prerequisiteCodes(prerequisite).includes(module.code))) {
+      issues.push({
+        path: formatPath(['modules', index, 'prerequisites']),
+        message: `Module "${module.code}" cannot be its own prerequisite`,
+      })
+    }
+    return issues
+  })
 }
 
 /** Catalog texts as paragraphs, however many of the PDF's line breaks the model kept. */

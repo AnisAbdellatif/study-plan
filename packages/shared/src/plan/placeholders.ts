@@ -1,3 +1,4 @@
+import { isModulePassed } from '../engine/progress.ts'
 import { toHalves } from '../engine/units.ts'
 import type { PresetArea } from '../schema/preset.ts'
 import { type AreaChoiceState, inactiveAreaIds } from './area-choices.ts'
@@ -16,9 +17,9 @@ export interface ChoiceArea {
   area: PresetArea
   /** Modules the student can choose in this area, in programme order. */
   options: PlanModule[]
-  /** Options already placed in a semester. */
+  /** Options placed in a semester, or passed wherever they are. */
   chosen: PlanModule[]
-  /** Options still to choose from, i.e. not placed in a semester. */
+  /** Options still to choose from. */
   available: PlanModule[]
   placeholders: Placeholder[]
   chosenCredits: number
@@ -96,20 +97,23 @@ export function choiceAreas(plan: Plan): ChoiceArea[] {
   const optionCodes = choiceOptionCodes(plan)
   const counted = countedCreditHalves(plan)
   const byCode = new Map(plan.modules.map((module) => [module.code, module]))
-  const inSemesters = new Set(plan.semesters.flatMap((semester) => semester.moduleCodes))
+  const taken = new Set([
+    ...plan.semesters.flatMap((semester) => semester.moduleCodes),
+    ...plan.modules.filter((module) => isModulePassed(module, plan.rules)).map((module) => module.code),
+  ])
   return plan.areas.flatMap((area) => {
     const codes = optionCodes.get(area.id)
     if (!codes) return []
     const options = codes
       .map((code) => byCode.get(code))
       .filter((module): module is PlanModule => module !== undefined)
-    const chosen = options.filter((module) => inSemesters.has(module.code))
+    const chosen = options.filter((module) => taken.has(module.code))
     return [
       {
         area,
         options,
         chosen,
-        available: options.filter((module) => !inSemesters.has(module.code)),
+        available: options.filter((module) => !taken.has(module.code)),
         placeholders: (plan.placeholders ?? []).filter((placeholder) => placeholder.areaId === area.id),
         chosenCredits: chosen.reduce((sum, module) => sum + (counted.get(module.code) ?? 0), 0) / 2,
         placeholderCredits: typicalCredits(options),
@@ -221,7 +225,12 @@ export function unchooseModule(plan: Plan, moduleCode: string, idSuffix?: string
   if (isPlaceholderId(moduleCode)) throw new PlanError(`"${moduleCode}" is a placeholder`)
   const semester = plan.semesters.find((item) => item.moduleCodes.includes(moduleCode))
   if (!semester) throw new PlanError(`Module "${moduleCode}" is not planned in a semester`)
-  const areaId = [...choiceOptionCodes(plan)].find(([, codes]) => codes.includes(moduleCode))?.[0]
+  const areaIds = [...choiceOptionCodes(plan)]
+    .filter(([, codes]) => codes.includes(moduleCode))
+    .map(([id]) => id)
+  // The plan doesn't record which area a shared module was chosen for; one that applies is more likely.
+  const inactive = inactiveAreaIds(plan)
+  const areaId = areaIds.find((id) => !inactive.has(id)) ?? areaIds[0]
   if (!areaId) throw new PlanError(`Module "${moduleCode}" is not a choice`)
   const id = newPlaceholderId(plan, idSuffix)
   return {

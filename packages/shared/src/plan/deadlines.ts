@@ -14,9 +14,9 @@ export interface DeadlineEvent {
 const DAY_MS = 24 * 60 * 60 * 1000
 
 function parseIsoDate(date: string): number {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
-  if (!match) throw new RangeError(`Invalid ISO date "${date}"`)
-  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new RangeError(`Invalid ISO date "${date}"`)
+  // Not `Date.UTC`, which reads the years 0 to 99 as 1900 to 1999.
+  return Date.parse(`${date}T00:00:00Z`)
 }
 
 /** Calendar arithmetic in UTC, so time zones and daylight saving never shift a date. */

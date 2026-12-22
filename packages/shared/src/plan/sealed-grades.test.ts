@@ -5,7 +5,7 @@ import { setModuleAttempts } from './attempts.ts'
 import { createGuestDocument, parseGuestDocument } from './document.ts'
 import { setModuleResult, setTargetGrade } from './operations.ts'
 import { createPlanFromPreset, planSchema } from './plan.ts'
-import { extractGrades, mergeGrades, planHasGrades } from './sealed-grades.ts'
+import { extractGrades, gradeSecretsSchema, mergeGrades, planHasGrades } from './sealed-grades.ts'
 import { summarizePlan } from './summary.ts'
 
 const preset = presetSchema.parse(
@@ -64,6 +64,39 @@ describe('grade extraction', () => {
 
     const merged = mergeGrades(empty, { grades: { 'INF-101': { 1: 1.0 }, 'NOPE-1': { 1: 1.0 } } })
     expect(planHasGrades(merged)).toBe(false)
+  })
+
+  it('keeps every grade when attempts share a number and for any module code', () => {
+    const source = createPlanFromPreset(preset, {
+      id: 'p',
+      startTerm: { season: 'winter', year: 2026 },
+      now: new Date('2026-09-13T10:00:00Z'),
+    })
+    const code = source.modules.find((module) => module.grading === 'graded')?.code ?? ''
+    const renamed = planSchema.parse(
+      JSON.parse(JSON.stringify(source).replaceAll(JSON.stringify(code), '"__proto__"')),
+    )
+    const plan = {
+      ...renamed,
+      modules: renamed.modules.map((module) =>
+        module.code === '__proto__'
+          ? {
+              ...module,
+              attempts: [
+                { attemptNo: 1, result: 'failed' as const, grade: 5.0 },
+                { attemptNo: 1, result: 'passed' as const, grade: 2.0 },
+              ],
+            }
+          : module,
+      ),
+    }
+    const { plan: open, secrets } = extractGrades(plan)
+    // As the browser does it: through JSON and the schema.
+    const restored = mergeGrades(open, gradeSecretsSchema.parse(JSON.parse(JSON.stringify(secrets))))
+    expect(restored.modules.find((module) => module.code === '__proto__')?.attempts).toEqual([
+      { attemptNo: 1, result: 'failed', grade: 5.0 },
+      { attemptNo: 2, result: 'passed', grade: 2.0 },
+    ])
   })
 
   it('carries the sealed grades in the document format', () => {

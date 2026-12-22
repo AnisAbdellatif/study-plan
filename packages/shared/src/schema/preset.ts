@@ -75,6 +75,26 @@ export const moduleDetailsSchema = z.object({
 })
 export type ModuleDetails = z.infer<typeof moduleDetailsSchema>
 
+const isBlank = (value: unknown): boolean => typeof value === 'string' && value.trim() === ''
+
+/**
+ * A blank text says nothing, so it counts as missing. Plans saved before blank texts were dropped may hold empty
+ * ones, which `detailText` would reject.
+ */
+function dropBlankTexts(details: unknown): unknown {
+  if (typeof details !== 'object' || details === null || Array.isArray(details)) return details
+  return Object.fromEntries(
+    Object.entries(details).flatMap(([key, value]) => {
+      if (isBlank(value)) return []
+      if (!Array.isArray(value)) return [[key, value]]
+      const kept = value.filter(
+        (item) => !isBlank(item) && !(key === 'additionalFields' && isBlank(item?.value)),
+      )
+      return kept.length === 0 ? [] : [[key, kept]]
+    }),
+  )
+}
+
 /** A prerequisite is a module code, or a group where any one of the listed modules suffices. */
 export const prerequisiteSchema = z.union([
   z.string().min(1),
@@ -117,7 +137,7 @@ export const presetModuleSchema = z.object({
   /** Overrides `examRules.maxAttempts` for this module, e.g. fewer attempts for a Bachelorarbeit. */
   maxAttempts: z.number().int().min(1).max(10).optional(),
   /** Descriptive facts from the Modulkatalog. */
-  details: moduleDetailsSchema.optional(),
+  details: z.preprocess(dropBlankTexts, moduleDetailsSchema.optional()),
 })
 export type PresetModule = z.infer<typeof presetModuleSchema>
 
@@ -126,9 +146,30 @@ export const presetAreaSchema = z.object({
   name: z.string().min(1),
   minCredits: creditValueSchema,
   maxCredits: creditValueSchema.optional(),
-  moduleCodes: z.array(z.string()).min(1),
+  // Listed twice still means once; otherwise its credits would count twice.
+  moduleCodes: z
+    .array(z.string())
+    .min(1)
+    .transform((codes) => [...new Set(codes)]),
 })
 export type PresetArea = z.infer<typeof presetAreaSchema>
+
+/** Gives repeated ids a number, so lookups by id are unique. The first keeps its id, because references mean it. */
+export function withUniqueIds<T extends { id: string }>(items: readonly T[]): T[] {
+  const taken = new Set(items.map((item) => item.id))
+  const seen = new Set<string>()
+  let number = 2
+  return items.map((item) => {
+    if (!seen.has(item.id)) {
+      seen.add(item.id)
+      return item
+    }
+    while (taken.has(`${item.id}-${number}`)) number++
+    const id = `${item.id}-${number++}`
+    taken.add(id)
+    return { ...item, id }
+  })
+}
 
 /**
  * Areas of which the student takes exactly one, e.g. the Nebenfach. Until the student picks one, every module of
@@ -145,7 +186,7 @@ export const presetAreaChoiceSchema = z.object({
 })
 export type PresetAreaChoice = z.infer<typeof presetAreaChoiceSchema>
 
-function* walkAggregation(node: AggregationNode): Generator<{ node: AggregationNode; code?: string }> {
+export function* walkAggregation(node: AggregationNode): Generator<{ node: AggregationNode; code?: string }> {
   yield { node }
   for (const child of node.children) {
     if (child.kind === 'module') yield { node, code: child.code }
@@ -188,7 +229,7 @@ export const presetSchema = z
     notes: z.string().optional(),
     gradeRules: gradeRulesSchema,
     modules: z.array(presetModuleSchema).min(1),
-    areas: z.array(presetAreaSchema),
+    areas: z.array(presetAreaSchema).transform(withUniqueIds),
     /** Groups of areas the student picks one of, e.g. the Nebenfach. */
     areaChoices: z.array(presetAreaChoiceSchema).optional(),
   })

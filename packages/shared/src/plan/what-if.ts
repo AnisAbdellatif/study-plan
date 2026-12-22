@@ -1,13 +1,16 @@
 import { computeOverall, type ModuleRecord } from '../engine/compute.ts'
 import { isModulePassed } from '../engine/progress.ts'
 import { gradeToTenths, toHalves } from '../engine/units.ts'
-import { type Plan, planGradeRules } from './plan.ts'
+import type { GradeRules } from '../schema/rules.ts'
+import { countedCreditHalves } from './counted-credits.ts'
+import { countsForDegree, type Plan, planGradeRules } from './plan.ts'
 
 export interface WhatIfTarget {
   grade: number
   reachable: boolean
   /**
-   * The worst grade that, written in every open module, still reaches the target.
+   * The worst grade that, written in every open module, still reaches the target, as does every better one down to
+   * the best that reaches it.
    * Null when the target is unreachable or nothing is open.
    */
   requiredGrade: number | null
@@ -18,9 +21,9 @@ export interface WhatIfAnalysis {
   openCodes: string[]
   openCredits: number
   current: string | null
-  /** Overall grade with the best grade in every open module. */
+  /** The best overall grade with the same passing grade in every open module, usually the best grade. */
   bestCase: string | null
-  /** Overall grade with a bare pass in every open module. */
+  /** The worst overall grade with the same passing grade in every open module, usually a bare pass. */
   worstCase: string | null
   target: WhatIfTarget | null
 }
@@ -31,6 +34,14 @@ const toHundredths = (value: string): number => {
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0').slice(0, 2))
 }
 
+/** The passing grades to offer and to compute with, best first: the usual steps, or every grade without them. */
+export function passingGrades(rules: Pick<GradeRules, 'standardGrades' | 'allowedValues' | 'passThreshold'>) {
+  const passing = (grades: readonly number[]) =>
+    [...new Set(grades)].filter((grade) => grade <= rules.passThreshold).sort((a, b) => a - b)
+  const standard = passing(rules.standardGrades ?? [])
+  return standard.length > 0 ? standard : passing(rules.allowedValues)
+}
+
 /**
  * Runs the real grade engine on hypothetical results, so truncation, groups and best-of rules all apply.
  * Assumes the same grade in every open module, which gives a clear answer to "what do I need on average".
@@ -38,33 +49,41 @@ const toHundredths = (value: string): number => {
 export function analyzeWhatIf(plan: Plan, targetGrade?: number): WhatIfAnalysis {
   const rules = planGradeRules(plan)
   const placed = new Set(plan.semesters.flatMap((semester) => semester.moduleCodes))
-  const open = plan.modules.filter(
+  // As in summarizePlan: self-study modules don't count and a group of undecided options counts once.
+  const counting = plan.modules.filter(countsForDegree)
+  const counted = countedCreditHalves(plan)
+  const open = counting.filter(
     (module) =>
       module.grading === 'graded' &&
       module.countsTowardAverage &&
       placed.has(module.code) &&
+      counted.get(module.code) === toHalves(module.credits) &&
       !isModulePassed(module, plan.rules),
   )
   const openCodes = new Set(open.map((module) => module.code))
-  const candidates = (plan.rules.standardGrades ?? plan.rules.allowedValues)
-    .filter((grade) => grade <= plan.rules.passThreshold)
-    .sort((a, b) => a - b)
 
   const withUniformGrade = (grade: number) =>
     computeOverall(
       rules,
-      plan.modules.map(
+      counting.map(
         (module): ModuleRecord =>
           openCodes.has(module.code)
             ? { ...module, attempts: [{ attemptNo: 1, result: 'passed', grade }] }
             : module,
       ),
+      plan.rules.allowedValues,
     ).value
 
-  const current = computeOverall(rules, plan.modules).value
-  const best = candidates[0]
-  const worst = candidates.at(-1)
+  const current = computeOverall(rules, counting, plan.rules.allowedValues).value
   const hasOpen = open.length > 0
+  // Every grade is tried: with dropped or best-of grades the overall grade can improve while the open one gets worse.
+  const outcomes = hasOpen
+    ? passingGrades(plan.rules).map((grade) => ({ grade, value: withUniformGrade(grade) }))
+    : []
+  const byValue = outcomes
+    .map((outcome) => outcome.value)
+    .filter((value) => value !== null)
+    .sort((a, b) => toHundredths(a) - toHundredths(b))
 
   let target: WhatIfTarget | null = null
   if (targetGrade !== undefined) {
@@ -73,8 +92,9 @@ export function analyzeWhatIf(plan: Plan, targetGrade?: number): WhatIfAnalysis 
     if (!hasOpen) {
       target = { grade: targetGrade, reachable: meets(current), requiredGrade: null }
     } else {
-      // The overall grade only gets worse as the uniform grade gets worse, so the first hit from the bottom is the answer.
-      const requiredGrade = [...candidates].reverse().find((grade) => meets(withUniformGrade(grade))) ?? null
+      const first = outcomes.findIndex((outcome) => meets(outcome.value))
+      const miss = outcomes.findIndex((outcome, index) => index > first && !meets(outcome.value))
+      const requiredGrade = first === -1 ? null : (outcomes.at(miss === -1 ? -1 : miss - 1)?.grade ?? null)
       target = { grade: targetGrade, reachable: requiredGrade !== null, requiredGrade }
     }
   }
@@ -83,8 +103,8 @@ export function analyzeWhatIf(plan: Plan, targetGrade?: number): WhatIfAnalysis 
     openCodes: [...openCodes],
     openCredits: open.reduce((sum, module) => sum + toHalves(module.credits), 0) / 2,
     current,
-    bestCase: hasOpen && best !== undefined ? withUniformGrade(best) : current,
-    worstCase: hasOpen && worst !== undefined ? withUniformGrade(worst) : current,
+    bestCase: byValue[0] ?? current,
+    worstCase: byValue.at(-1) ?? current,
     target,
   }
 }

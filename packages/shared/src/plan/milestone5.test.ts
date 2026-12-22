@@ -1,11 +1,23 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { type Preset, presetSchema } from '../schema/preset.ts'
-import { mergeImportResults, parseGradeImport } from './grade-import.ts'
-import { moveModule, setExamDate, setModuleResult, setTargetGrade } from './operations.ts'
+import { setModuleAttempts } from './attempts.ts'
+import { addCustomModule } from './custom-modules.ts'
+import { fitImportRow, mergeImportAttempts, mergeImportResults, parseGradeImport } from './grade-import.ts'
+import {
+  findModule,
+  moveModule,
+  setExamDate,
+  setModuleResult,
+  setSelfStudy,
+  setTargetGrade,
+} from './operations.ts'
 import { createPlanFromPreset, type Plan, planSchema } from './plan.ts'
 import { applyPresetUpdate, diffPresetUpdate, hasPresetChanges } from './preset-update.ts'
+import { setRecognition } from './recognition.ts'
 import { forkPlan, toSharedPlan } from './share.ts'
+import { summarizePlan } from './summary.ts'
+import { analyzeWhatIf } from './what-if.ts'
 
 const loadPreset = (path: string) =>
   presetSchema.parse(JSON.parse(readFileSync(new URL(`../../examples/${path}`, import.meta.url), 'utf8')))
@@ -36,6 +48,30 @@ describe('sharing', () => {
     expect(shared.id).toBe('shared')
     expect(planSchema.safeParse(shared).success).toBe(true)
     expect(JSON.stringify(shared)).not.toContain('2027-07-20')
+  })
+
+  it('leaves out modules that are only there because of a result', () => {
+    let plan = setModuleResult(planFor(example), 'SQ-101', { kind: 'passed' })
+    const next = structuredClone(example)
+    next.modules = next.modules.filter((m) => m.code !== 'SQ-101')
+    next.areas = next.areas.map((area) => ({
+      ...area,
+      moduleCodes: area.moduleCodes.filter((code) => code !== 'SQ-101'),
+    }))
+    next.areas = next.areas.filter((area) => area.moduleCodes.length > 0)
+    plan = applyPresetUpdate(plan, next)
+    expect(plan.modules.some((m) => m.retired)).toBe(true)
+    const shared = toSharedPlan(plan)
+    expect(planSchema.safeParse(shared).success).toBe(true)
+    expect(JSON.stringify(shared)).not.toMatch(/SQ-101|retired/)
+
+    // A module still listed in an area stays, without the mark.
+    const listed = toSharedPlan({
+      ...planFor(example),
+      modules: planFor(example).modules.map((m) => ({ ...m, retired: true as const })),
+    })
+    expect(planSchema.safeParse(listed).success).toBe(true)
+    expect(JSON.stringify(listed)).not.toContain('retired')
   })
 
   it('forks into an independent plan with its own identity', () => {
@@ -113,6 +149,72 @@ describe('parseGradeImport', () => {
     )
     expect(notAllowed).toMatchObject({ status: 'invalid', moduleCode: 'INF-101' })
     expect(passForGraded).toMatchObject({ status: 'invalid', moduleCode: 'MAT-102' })
+  })
+
+  describe('numbers that are not the grade', () => {
+    /** The first example module, 5 LP and named "Analysis 1", next to an "Analysis 2". */
+    const plan = (() => {
+      const preset = structuredClone(example)
+      const [first, second] = preset.modules
+      if (!first || !second) throw new Error('expected modules')
+      Object.assign(first, { name: 'Analysis 1', credits: 5 })
+      Object.assign(second, { name: 'Analysis 2', credits: 8 })
+      return planFor(preset)
+    })()
+    const code = plan.modules[0]?.code ?? ''
+    const read = (line: string) => parseGradeImport(line, plan)[0]
+
+    it.each([
+      ['Analysis 1\t5,0\t1,3\tBE', 1.3],
+      ['Analysis 1\t1,3\t5,0', 1.3],
+      ['Analysis 1\t5,0\t5,0\tNB', 5],
+      ['Analysis 1\t5,0\tNB', 5],
+      ['Analysis 1\tLP: 5,0\tNote 2,0', 2],
+      ['Analysis 1 am 2.10.2027 1,0', 1],
+    ])('reads the grade in %j', (line, grade) => {
+      expect(read(line)).toMatchObject({
+        status: 'matched',
+        moduleCode: code,
+        result: { kind: 'graded', grade },
+      })
+    })
+
+    it.each(['Analysis 1\t5,0\tBE', 'Analysis 1\t5,0', 'Analysis 1\t3,0\t1,3', 'Analysis 1\t1,3\tNB'])(
+      'leaves %j to the student',
+      (line) => {
+        const row = read(line)
+        expect(row).toMatchObject({ status: 'invalid', moduleCode: code })
+        expect(row?.result?.kind).not.toBe('graded')
+      },
+    )
+
+    it('imports nothing for an exam that is only registered', () => {
+      expect(read('Analysis 1\tAN\t5,0')).toMatchObject({ status: 'no_result', result: null })
+    })
+
+    it('does not take the digits of grades and dates for the number of a module', () => {
+      expect(read('Analysis 2\t1,3')).toMatchObject({ status: 'matched', moduleCode: plan.modules[1]?.code })
+      expect(read('Analysis\t2,0\t01.02.2027')).toMatchObject({ status: 'unmatched' })
+    })
+  })
+
+  it('reads the line again for a module picked by hand, so the grade survives', () => {
+    const plan = planFor(example)
+    const [row] = parseGradeImport('SQ-101 1,7', plan)
+    expect(row).toMatchObject({ status: 'matched', result: { kind: 'passed' } })
+    if (row)
+      expect(fitImportRow(row, findModule(plan, 'INF-101'), plan)).toEqual({ kind: 'graded', grade: 1.7 })
+  })
+
+  it('records a fail without a grade when the programme has no 5,0', () => {
+    const plan = planFor(example)
+    plan.rules.allowedValues = plan.rules.allowedValues.filter((grade) => grade !== 5)
+    const [row] = parseGradeImport('INF-101 nicht bestanden', plan)
+    expect(row).toMatchObject({ status: 'matched', result: { kind: 'failed' } })
+    const attempts = mergeImportAttempts([{ moduleCode: 'INF-101', result: { kind: 'failed' } }], plan)
+    expect(setModuleAttempts(plan, 'INF-101', attempts.get('INF-101') ?? []).modules[0]?.attempts).toEqual([
+      { attemptNo: 1, result: 'failed' },
+    ])
   })
 
   it('keeps the best of several attempts', () => {
@@ -211,6 +313,71 @@ describe('preset updates', () => {
     expect(plan.backlog).toContain('WP-403')
     expect(plan.preset.poVersion).toBe('PO 2027 (fiktiv)')
     expect(hasPresetChanges(diffPresetUpdate(plan, newerPreset()))).toBe(false)
+  })
+
+  it('keeps modules the student only learns out of the average', () => {
+    const plan = setSelfStudy(planWithHistory(), 'INF-201', true)
+    const updated = applyPresetUpdate(plan, { ...example, poVersion: 'PO 2028' })
+    expect(updated.modules.find((m) => m.code === 'INF-201')?.selfStudy).toBe(true)
+    expect(summarizePlan(updated)).toEqual(summarizePlan(plan))
+  })
+
+  it('reports a change of only the internship or the alternative group', () => {
+    const next = structuredClone(example)
+    const [first, second] = next.modules
+    if (first) first.internship = true
+    if (second) second.alternativeGroup = 'gruppe'
+    const diff = diffPresetUpdate(planFor(example), next)
+    expect(diff.changed).toMatchObject([
+      { fields: [], otherFields: ['internship'], resultCleared: false },
+      { fields: [], otherFields: ['alternativeGroup'], resultCleared: false },
+    ])
+    expect(hasPresetChanges(diff)).toBe(true)
+  })
+
+  it('keeps removed modules with a recognition or an exam date', () => {
+    let plan = setExamDate(planFor(example), 'WP-401', '2027-07-15')
+    plan = setRecognition(plan, 'SQ-101', { status: 'requested' })
+    expect(diffPresetUpdate(plan, newerPreset()).removed).toMatchObject([
+      { code: 'SQ-101', kept: true },
+      { code: 'WP-401', kept: true },
+    ])
+    const updated = applyPresetUpdate(plan, newerPreset())
+    expect(planSchema.safeParse(updated).success).toBe(true)
+    expect(updated.modules.find((m) => m.code === 'WP-401')).toMatchObject({
+      examDate: '2027-07-15',
+      retired: true,
+    })
+    expect(updated.modules.find((m) => m.code === 'SQ-101')?.recognition).toEqual({ status: 'requested' })
+  })
+
+  it('judges stored results by the new pass threshold', () => {
+    const next = structuredClone(example)
+    next.gradeRules.passThreshold = 1.7
+    const result = (code: string) =>
+      applyPresetUpdate(planWithHistory(), next).modules.find((m) => m.code === code)?.attempts[0]?.result
+    expect(result('INF-101')).toBe('passed')
+    expect(result('INF-201')).toBe('failed')
+    expect(result('SQ-101')).toBe('passed')
+  })
+
+  it('keeps grades of removed and custom modules that the new scale does not know, and still computes', () => {
+    const added = addCustomModule(planFor(example), {
+      name: 'Tutorium',
+      credits: 4,
+      grading: 'graded',
+      countsTowardAverage: true,
+      offering: 'both',
+      areaId: null,
+    })
+    let plan = setModuleResult(added.plan, added.code, { kind: 'graded', grade: 1.3 })
+    plan = setModuleResult(plan, 'WP-401', { kind: 'graded', grade: 1.3 })
+    const next = newerPreset()
+    next.gradeRules.allowedValues = next.gradeRules.allowedValues.filter((grade) => grade !== 1.3)
+    const updated = applyPresetUpdate(plan, next)
+    expect(updated.modules.find((m) => m.code === 'WP-401')?.attempts).toHaveLength(1)
+    expect(summarizePlan(updated).overall.value).toBe('1.3')
+    expect(analyzeWhatIf(updated).current).toBe('1.3')
   })
 
   it('clears grades and a target grade that the new grade scale no longer allows', () => {

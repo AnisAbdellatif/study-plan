@@ -103,6 +103,19 @@ describe('computeOverall: weights', () => {
     expect(result.countedCredits).toBe(22)
   })
 
+  it('computes with fixed weights of any size', () => {
+    const rules = flatRules([])
+    rules.aggregation = {
+      id: 'root',
+      weightMode: 'fixed',
+      children: [
+        { kind: 'module', code: 'A', weight: 1e308 },
+        { kind: 'module', code: 'B', weight: 1e308 },
+      ],
+    }
+    expect(computeOverall(rules, [graded('A', 5, 1.0), graded('B', 5, 2.0)]).value).toBe('1.5')
+  })
+
   it('truncates group results before the parent uses them', () => {
     const group = (id: string, codes: string[], truncate: boolean): GradeRules['aggregation'] => ({
       id,

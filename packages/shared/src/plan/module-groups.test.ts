@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { type Preset, presetSchema } from '../schema/preset.ts'
 import { countedCreditHalves } from './counted-credits.ts'
 import { groupableCodes, groupModuleCodes, keepFromModuleGroup, leaveModuleGroup } from './module-groups.ts'
-import { moveModule, setModuleResult } from './operations.ts'
+import { moveModule, removeSemester, setModuleResult } from './operations.ts'
 import { createPlanFromPreset, type Plan, planSchema, resetPlan } from './plan.ts'
 import { summarizePlan } from './summary.ts'
 
@@ -67,6 +67,13 @@ const planned = (): Plan => {
 const grouped = (): Plan => groupModuleCodes(planned(), ['V1', 'V2', 'V3'])
 
 describe('groups of options not decided yet', () => {
+  it('leaves the group when the semester of a member is removed', () => {
+    const plan = removeSemester(moveModule(grouped(), 'V1', 's1'), 's1')
+    expect(plan.backlog).toContain('V1')
+    expect(plan.moduleGroups?.[0]?.codes).toEqual(['V2', 'V3'])
+    expect(removeSemester(grouped(), 's2').moduleGroups).toBeUndefined()
+  })
+
   it('lets only planned options of the selected area join a selection', () => {
     const plan = planned()
     expect([...groupableCodes(plan, [])].sort()).toEqual(['V1', 'V2', 'V3'])

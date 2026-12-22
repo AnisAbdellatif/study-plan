@@ -1,15 +1,14 @@
 import { isModulePassed } from '../engine/progress.ts'
 import { toHalves } from '../engine/units.ts'
 import { prerequisiteCodes } from '../schema/preset.ts'
+import { countedCreditHalves } from './counted-credits.ts'
 import { SEMESTER_KIND_WEIGHT } from './forecast.ts'
 import { insertSemester } from './operations.ts'
 import { choiceOptionCodes, placeholderCredits } from './placeholders.ts'
-import type { Plan, PlanModule, PlanSemester } from './plan.ts'
+import { detachFromGroup, MAX_SEMESTERS, type Plan, type PlanModule, type PlanSemester } from './plan.ts'
 import { addTerms } from './terms.ts'
 
 export const DEFAULT_CREDITS_PER_SEMESTER = 30
-/** The most semesters a plan may have, see planSchema. */
-const MAX_SEMESTERS = 20
 
 export interface SuggestPlanOptions {
   /** First semester the suggestion may change, usually the current one. Earlier semesters stay as they are. */
@@ -43,9 +42,11 @@ export function suggestPlan(plan: Plan, options: SuggestPlanOptions): PlanSugges
     plan.modules.filter((module) => isModulePassed(module, plan.rules)).map((module) => module.code),
   )
   const estimates = placeholderCredits(plan)
+  // Self-study modules bring no credits and a group of undecided options counts once, as everywhere else.
+  const counted = countedCreditHalves(plan)
   const halvesOf = (code: string): number => {
     const estimate = estimates.get(code)
-    return estimate !== undefined ? toHalves(estimate) : toHalves(modules.get(code)?.credits ?? 0)
+    return estimate !== undefined ? toHalves(estimate) : (counted.get(code) ?? 0)
   }
 
   const originalIndex = new Map<string, number>()
@@ -132,7 +133,7 @@ export function suggestPlan(plan: Plan, options: SuggestPlanOptions): PlanSugges
 
   const unplaced: string[] = []
   for (const module of ordered) {
-    const credits = toHalves(module.credits)
+    const credits = halvesOf(module.code)
     let earliest = from
     for (const prerequisite of module.prerequisites ?? []) {
       const choices = prerequisiteCodes(prerequisite)
@@ -186,5 +187,7 @@ export function suggestPlan(plan: Plan, options: SuggestPlanOptions): PlanSugges
     .map((module) => module.code)
     .filter((code) => !unplacedSet.has(code) && originalIndex.get(code) !== placedAt.get(code))
 
-  return { plan: { ...plan, semesters, backlog }, moved, unplaced }
+  // An unplanned module leaves its group, as in moveModule.
+  const next = unplaced.reduce(detachFromGroup, { ...plan, semesters, backlog })
+  return { plan: next, moved, unplaced }
 }

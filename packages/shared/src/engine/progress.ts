@@ -1,4 +1,4 @@
-import { effectiveGradeTenths, type ModuleRecord, type RulesForAttempts } from './compute.ts'
+import type { ModuleRecord, RulesForAttempts } from './compute.ts'
 import { toHalves } from './units.ts'
 
 export interface CreditProgress {
@@ -9,9 +9,19 @@ export interface CreditProgress {
   requiredCredits: number
 }
 
-export function isModulePassed(record: ModuleRecord, rules: RulesForAttempts): boolean {
-  if (record.grading === 'pass_fail') return record.attempts.some((attempt) => attempt.result === 'passed')
-  return effectiveGradeTenths(record, rules) !== null
+/**
+ * A graded module follows its grades. A passed attempt without a grade counts too: grades that could not be
+ * decrypted are missing, but the module is still passed. The average leaves such a module out.
+ */
+export function isModulePassed(
+  record: ModuleRecord,
+  rules: Pick<RulesForAttempts, 'passThreshold'>,
+): boolean {
+  return record.attempts.some((attempt) =>
+    record.grading === 'graded' && attempt.grade !== undefined
+      ? attempt.grade <= rules.passThreshold
+      : attempt.result === 'passed',
+  )
 }
 
 export function computeCreditProgress(

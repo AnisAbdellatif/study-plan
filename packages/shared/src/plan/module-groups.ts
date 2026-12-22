@@ -5,39 +5,39 @@ import { detachFromGroup, type ModuleGroup, type Plan } from './plan.ts'
 const groupOf = (plan: Pick<Plan, 'moduleGroups'>, code: string): ModuleGroup | undefined =>
   plan.moduleGroups?.find((group) => group.codes.includes(code))
 
-const semesterOf = (plan: Plan, code: string): string | null =>
-  plan.semesters.find((semester) => semester.moduleCodes.includes(code))?.id ?? null
-
 /** The group a module belongs to, if any. */
 export const moduleGroupOf = (plan: Pick<Plan, 'moduleGroups'>, code: string): ModuleGroup | undefined =>
   groupOf(plan, code)
 
-/** The choice area a planned option belongs to, or null for compulsory and unplanned modules. */
-function optionAreaOf(plan: Plan, code: string, options: ReadonlyMap<string, string[]>): string | null {
-  if (semesterOf(plan, code) === null) return null
-  return [...options].find(([, codes]) => codes.includes(code))?.[0] ?? null
-}
-
 /**
- * Modules that may join a selection for grouping: planned options of the selection's area, in any semester.
+ * Modules that may join a selection for grouping: planned options of an area that holds the whole selection, in any
+ * semester. A module can belong to several areas.
  * Modules of one existing group can join too, which extends that group; a second group can't. With nothing
  * selected yet, every planned option is selectable.
  */
 export function groupableCodes(plan: Plan, selected: readonly string[]): Set<string> {
-  const options = choiceOptionCodes(plan)
-  const area = selected.length > 0 ? optionAreaOf(plan, selected[0] ?? '', options) : null
-  const selectedGroup = selected.map((code) => groupOf(plan, code)?.id).find((id) => id !== undefined)
+  const planned = new Set(plan.semesters.flatMap((semester) => semester.moduleCodes))
+  const groups = new Map(
+    (plan.moduleGroups ?? []).flatMap((group) => group.codes.map((code) => [code, group])),
+  )
+  const areas = [...choiceOptionCodes(plan).values()].map(
+    (codes) => new Set(codes.filter((code) => planned.has(code))),
+  )
+  const selectedGroup = selected.map((code) => groups.get(code)).find((group) => group !== undefined)
+  // The rest of the group comes along, except for members that are no options any more, e.g. after an update.
+  const needed = [
+    ...selected,
+    ...(selectedGroup?.codes ?? []).filter((code) => areas.some((codes) => codes.has(code))),
+  ]
   const result = new Set<string>()
-  for (const [areaId, codes] of options) {
-    if (area !== null && areaId !== area) continue
+  for (const codes of areas) {
+    if (!needed.every((code) => codes.has(code))) continue
     for (const code of codes) {
-      if (semesterOf(plan, code) === null) continue
-      const group = groupOf(plan, code)
-      if (group && selectedGroup !== undefined && group.id !== selectedGroup) continue
+      const group = groups.get(code)
+      if (group && selectedGroup !== undefined && group.id !== selectedGroup.id) continue
       result.add(code)
     }
   }
-  if (selected.length > 0 && area === null) result.clear()
   return result
 }
 
