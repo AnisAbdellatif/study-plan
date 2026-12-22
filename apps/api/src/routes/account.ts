@@ -7,6 +7,7 @@ import {
   calendar,
   calendarFeed,
   calendarSource,
+  chatUsage,
   notificationSetting,
   plan,
   planShare,
@@ -30,6 +31,9 @@ export function accountRoutes(db: Database, config: Config) {
         email: user.email,
         emailVerified: user.emailVerified,
         locale: user.locale,
+        role: user.role,
+        planLimit: user.planLimit,
+        unlimitedChat: user.unlimitedChat,
         createdAt: user.createdAt,
         updatedAt: user.updatedAt,
       })
@@ -81,6 +85,10 @@ export function accountRoutes(db: Database, config: Config) {
       .from(reminderDelivery)
       .innerJoin(plan, eq(reminderDelivery.planId, plan.id))
       .where(eq(plan.userId, userId))
+    const chat = await db
+      .select({ day: chatUsage.day, count: chatUsage.count })
+      .from(chatUsage)
+      .where(eq(chatUsage.userId, userId))
 
     const [account] = await db.select().from(calendar).where(eq(calendar.userId, userId))
     const sources = account
@@ -114,9 +122,10 @@ export function accountRoutes(db: Database, config: Config) {
       : null
 
     const exportedAt = new Date()
+    const fileName = profile?.locale === 'en' ? 'study-planner-data' : 'studienplaner-daten'
     c.header(
       'Content-Disposition',
-      `attachment; filename="studienplaner-daten-${exportedAt.toISOString().slice(0, 10)}.json"`,
+      `attachment; filename="${fileName}-${exportedAt.toISOString().slice(0, 10)}.json"`,
     )
     c.header('Cache-Control', 'no-store')
     return c.json({
@@ -128,6 +137,7 @@ export function accountRoutes(db: Database, config: Config) {
       shares,
       notifications: notifications ?? { examReminders: false, updatedAt: null },
       reminders,
+      chatUsage: chat,
       calendar: calendarData,
     })
   })
