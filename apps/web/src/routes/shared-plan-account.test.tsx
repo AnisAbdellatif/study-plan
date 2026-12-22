@@ -118,6 +118,15 @@ describe('a shared plan that did not load', () => {
     expect(await screen.findByRole('heading', { name: 'Plan von Kim' })).toBeInTheDocument()
   })
 
+  it('keeps the focus on the heading when another try fails as well', async () => {
+    mocks.share.mockReset().mockRejectedValue(new ApiError(500, 'unknown'))
+    const { user } = renderShared()
+    await user.click(await screen.findByRole('button', { name: 'Erneut versuchen' }))
+    await waitFor(() => expect(mocks.share).toHaveBeenCalledTimes(2))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+  })
+
   it('offers no other try for a link that does not exist', async () => {
     mocks.share.mockReset().mockRejectedValue(new ApiError(404, 'not_found'))
     renderShared()

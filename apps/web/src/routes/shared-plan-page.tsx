@@ -8,7 +8,7 @@ import {
   summarizePlan,
 } from '@study-plan/shared'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatDateTime, useAccountSync } from '../components/account-sync.tsx'
 import { ModuleDetailsDialog } from '../components/board/module-details-dialog.tsx'
@@ -260,6 +260,7 @@ export function SharedPlanPage() {
   const token = params.token ?? ''
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
+  const heading = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
     const meta = document.createElement('meta')
@@ -297,7 +298,12 @@ export function SharedPlanPage() {
 
   return (
     <main className="mx-auto flex min-h-[70dvh] max-w-md flex-col justify-center px-4 py-10">
-      <h1 className="flex items-center gap-3 text-2xl font-semibold" aria-busy={state.kind === 'loading'}>
+      <h1
+        ref={heading}
+        tabIndex={-1}
+        className="flex items-center gap-3 text-2xl font-semibold outline-none"
+        aria-busy={state.kind === 'loading'}
+      >
         {state.kind === 'loading' ? (
           <Spinner className="size-6 text-indigo-600 dark:text-indigo-400" />
         ) : null}
@@ -315,7 +321,14 @@ export function SharedPlanPage() {
             </Link>
           </p>
           {state.notFound ? null : (
-            <Button className="mt-4 self-start" onClick={() => setAttempt((current) => current + 1)}>
+            <Button
+              className="mt-4 self-start"
+              onClick={() => {
+                // The button goes away while the next try runs.
+                heading.current?.focus()
+                setAttempt((current) => current + 1)
+              }}
+            >
               {t('auth:sync.banner.retry')}
             </Button>
           )}

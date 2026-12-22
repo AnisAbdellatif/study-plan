@@ -1,14 +1,15 @@
 import { createPlanFromPreset, moveModule, type Plan, PlanError } from '@study-plan/shared'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../lib/api.ts'
+import { NEW_PLAN_KEY } from '../lib/plan-sync.ts'
 import { createAppRouter } from '../router.tsx'
 import { createGuestStore, GuestStoreContext } from '../store/guest-store.ts'
 import { examplePreset, luhPreset } from '../test/fixtures.ts'
 
-const mocks = vi.hoisted(() => ({ userId: null as string | null, list: vi.fn() }))
+const mocks = vi.hoisted(() => ({ userId: null as string | null, list: vi.fn(), create: vi.fn() }))
 
 vi.mock('../lib/auth-client.ts', () => ({
   authClient: {
@@ -24,7 +25,7 @@ vi.mock('../lib/auth-client.ts', () => ({
 
 vi.mock('../lib/api.ts', async (importOriginal) => {
   const original = await importOriginal<typeof import('../lib/api.ts')>()
-  return { ...original, planApi: { ...original.planApi, list: mocks.list } }
+  return { ...original, planApi: { ...original.planApi, list: mocks.list, create: mocks.create } }
 })
 
 const makePlan = (preset = examplePreset, year = 2026): Plan =>
@@ -56,6 +57,7 @@ const LANDING = 'Dein Studium, klar geplant.'
 beforeEach(() => {
   mocks.userId = null
   mocks.list.mockReset()
+  mocks.create.mockReset()
 })
 
 describe('without a plan in this browser', () => {
@@ -89,6 +91,33 @@ describe('without a plan in this browser', () => {
     await user.click(within(alert).getByRole('button', { name: 'Erneut versuchen' }))
     expect(await screen.findByRole('heading', { level: 1, name: LANDING })).toBeInTheDocument()
     expect(mocks.list).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the header and the focus while the account plan does not load', async () => {
+    mocks.userId = 'u1'
+    mocks.list.mockRejectedValue(new ApiError(500, 'unknown'))
+    const { user } = renderAt('/')
+    await user.click(await screen.findByRole('button', { name: 'Erneut versuchen' }))
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2))
+    expect(await screen.findByRole('button', { name: 'Erneut versuchen' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+    expect(screen.getByRole('button', { name: /Konto/ })).toBeInTheDocument()
+    expect(within(screen.getByRole('main')).getByRole('link')).toHaveAttribute('href', '/start')
+  })
+
+  it('loads again after a plan that was never saved is gone', async () => {
+    mocks.userId = 'u1'
+    mocks.create.mockRejectedValue(new ApiError(500, 'unknown'))
+    mocks.list.mockResolvedValue([])
+    window.localStorage.setItem(NEW_PLAN_KEY, 'u1')
+    const { store, user } = renderAt('/', makePlan())
+    await waitFor(() => expect(mocks.create).toHaveBeenCalled())
+    await screen.findByText(/nicht im Konto gespeichert werden/)
+    act(() => store.replacePlan(null))
+    const calls = mocks.list.mock.calls.length
+    await user.click(await screen.findByRole('button', { name: 'Erneut versuchen' }))
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(calls + 1))
+    expect(await screen.findByRole('heading', { level: 1, name: LANDING })).toBeInTheDocument()
   })
 })
 

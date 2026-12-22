@@ -41,10 +41,11 @@ import {
   updateCustomModule,
   validatePlan,
 } from '@study-plan/shared'
-import { useNavigate, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { ChartNoAxesColumn, LayoutGrid, ListChecks, MessageCircle, Undo2 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { AccountButton } from '../components/account-button.tsx'
 import { AccountSyncBanner, useAccountSync } from '../components/account-sync.tsx'
 import { useAnnounce } from '../components/announcer.tsx'
 import { AppHeader } from '../components/app-header.tsx'
@@ -58,12 +59,15 @@ import { PlanInsights } from '../components/board/plan-insights.tsx'
 import { PlanOverview } from '../components/board/plan-overview.tsx'
 import { columnTitle, placeholderAreaName, SemesterBoard } from '../components/board/semester-board.tsx'
 import { SummaryPanel } from '../components/board/summary-panel.tsx'
+import { BrandMark } from '../components/brand-logo.tsx'
+import { LanguageMenu } from '../components/language-menu.tsx'
 import { SiteFooter } from '../components/site-footer.tsx'
 import { StorageNotice } from '../components/storage-notice.tsx'
 import { StudyAssistant } from '../components/study-assistant.tsx'
+import { ThemeToggle } from '../components/theme-toggle.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { ConfirmDialog, Dialog } from '../components/ui/dialog.tsx'
-import { LoadingText } from '../components/ui/spinner.tsx'
+import { Spinner } from '../components/ui/spinner.tsx'
 import i18n from '../i18n/index.ts'
 import { cn } from '../lib/cn.ts'
 import { useModuleDropMonitor, useSemesterDropMonitor } from '../lib/dnd.ts'
@@ -118,32 +122,66 @@ export const validateBoardSearch = (search: Record<string, unknown>): { tab?: Mo
 }
 
 export function BoardPage() {
-  const { t } = useTranslation(['board', 'auth', 'common'])
   const { plan } = useGuestState()
-  const { sync, state, user } = useAccountSync()
+  const { state, user } = useAccountSync()
   if (plan) return <Board plan={plan} />
   // The account may hold a plan this browser doesn't have yet, so "you have no plan" would be wrong here.
-  if (user && (state.kind === 'loading' || state.kind === 'signed_out')) {
-    return (
-      <main>
-        <LoadingText className="justify-center py-16">{t('common:loading')}</LoadingText>
-      </main>
-    )
-  }
-  if (user && state.kind === 'error') {
-    return (
-      <main className="mx-auto max-w-md px-4 py-16 text-center">
-        <div role="alert" className="space-y-4">
-          <h1 className="text-xl font-semibold">{t('storage.accountLoadFailed')}</h1>
-          <Button variant="primary" onClick={() => void sync.retry()}>
-            {t('auth:sync.banner.retry')}
-          </Button>
-        </div>
-      </main>
-    )
+  if (user && (state.kind === 'loading' || state.kind === 'signed_out' || state.kind === 'error')) {
+    return <AccountPlanStatus failed={state.kind === 'error'} />
   }
   // Visitors without a plan get the introduction; creating one starts at /start.
   return <LandingPage />
+}
+
+/** One element for loading and failed, so that the heading keeps the focus while another try runs. */
+function AccountPlanStatus({ failed }: { failed: boolean }) {
+  const { t } = useTranslation(['board', 'auth', 'common', 'landing'])
+  const { sync } = useAccountSync()
+  const heading = useRef<HTMLHeadingElement>(null)
+  return (
+    <>
+      <header className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 pt-4 sm:px-6 sm:pt-6">
+        <BrandMark />
+        <div className="flex items-center gap-1 sm:gap-2">
+          <LanguageMenu />
+          <ThemeToggle />
+          <AccountButton />
+        </div>
+      </header>
+      <main className="mx-auto max-w-md px-4 py-16 text-center">
+        <div role={failed ? 'alert' : 'status'} className="space-y-4">
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="flex items-center justify-center gap-3 text-xl font-semibold outline-none"
+          >
+            {failed ? null : <Spinner className="size-5 text-indigo-600 dark:text-indigo-400" />}
+            {failed ? t('storage.accountLoadFailed') : t('common:loading')}
+          </h1>
+          {failed ? (
+            <div className="flex flex-wrap items-center justify-center gap-4">
+              <Button
+                variant="primary"
+                onClick={() => {
+                  heading.current?.focus()
+                  // Not retry(): that saves the browser plan when the account was reached before, and there is none.
+                  void sync.resume()
+                }}
+              >
+                {t('auth:sync.banner.retry')}
+              </Button>
+              <Link
+                to="/start"
+                className="font-medium text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300"
+              >
+                {t('landing:nav.start')}
+              </Link>
+            </div>
+          ) : null}
+        </div>
+      </main>
+    </>
+  )
 }
 
 function describeAttempts(entries: readonly AttemptEntry[]): string {
