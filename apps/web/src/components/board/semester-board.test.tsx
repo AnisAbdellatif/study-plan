@@ -152,7 +152,7 @@ describe('scrolling to a semester', () => {
     const second = await column(/^2\. Semester/)
     expect(scrollIntoView).not.toHaveBeenCalled()
 
-    const jumps = screen.getByRole('navigation', { name: 'Semester springen' })
+    const jumps = screen.getByRole('navigation', { name: 'Zu Semester springen' })
     await user.click(within(jumps).getAllByRole('button')[1] as HTMLElement)
     expect(scrollIntoView).toHaveBeenCalledOnce()
     expect(within(second).getByRole('heading', { level: 2 })).toHaveFocus()
