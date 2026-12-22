@@ -9,26 +9,48 @@ import {
   calendarSelectionSchema,
 } from '@study-plan/shared'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n/index.ts'
 import { createAppRouter } from '../router.tsx'
 import { createGuestStore, GuestStoreContext } from '../store/guest-store.ts'
 
-const session = vi.hoisted(() => ({ failed: false, retry: vi.fn() }))
-
-vi.mock('../components/account-sync.tsx', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../components/account-sync.tsx')>()),
-  useAccountSync: () => ({
-    user: session.failed ? null : { id: 'u1', email: 'studi@example.org', role: 'user' },
-    state: { kind: 'no_account_plan' },
-    sessionPending: false,
-    sessionFailed: session.failed,
-    retrySession: session.retry,
-    sync: { stop: vi.fn(), uploadLocal: vi.fn(), retry: vi.fn(), linkedPlanId: vi.fn(() => null) },
-  }),
+const session = vi.hoisted(() => ({
+  failed: false,
+  retry: vi.fn(),
+  userId: 'u1',
+  changed: new Set<() => void>(),
 }))
+
+vi.mock('../components/account-sync.tsx', async (importOriginal) => {
+  const { useSyncExternalStore } = await import('react')
+  const subscribe = (listener: () => void) => {
+    session.changed.add(listener)
+    return () => session.changed.delete(listener)
+  }
+  return {
+    ...(await importOriginal<typeof import('../components/account-sync.tsx')>()),
+    useAccountSync: () => {
+      const id = useSyncExternalStore(subscribe, () => session.userId)
+      return {
+        user: session.failed ? null : { id, email: 'studi@example.org', role: 'user' },
+        state: { kind: 'no_account_plan' },
+        sessionPending: false,
+        sessionFailed: session.failed,
+        retrySession: session.retry,
+        sync: { stop: vi.fn(), uploadLocal: vi.fn(), retry: vi.fn(), linkedPlanId: vi.fn(() => null) },
+      }
+    },
+  }
+})
+
+/** The session check finds another account, without a sign-out in between. */
+const switchUser = (id: string) =>
+  act(() => {
+    session.userId = id
+    for (const listener of session.changed) listener()
+  })
 
 const respond = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -219,6 +241,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   session.failed = false
+  session.userId = 'u1'
   vi.restoreAllMocks()
 })
 
@@ -657,6 +680,119 @@ describe('calendar page', () => {
     renderCalendar()
     expect(await screen.findByText(/^vorher .*15:00–16:30$/)).toBeInTheDocument()
     expect(screen.getByText(/15:00–17:00$/)).toBeInTheDocument()
+  })
+
+  describe('when another account is signed in while the page is open', () => {
+    const otherCalendar = (): CalendarOverview => ({
+      ...connected([sourceView('s9', null, MINOR)]),
+      display: calendarDisplaySchema.parse({ colorDots: true }),
+    })
+    const requests = (method: string) =>
+      vi.mocked(fetch).mock.calls.filter(([, init]) => (init?.method ?? 'GET') === method)
+    /** Longer than the delay before a change is saved. */
+    const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 700)))
+
+    it('shows that account’s subjects and display options', async () => {
+      const { intercept } = mockApi(connected())
+      renderCalendar()
+      await screen.findByRole('checkbox', { name: 'Rechnernetze in den Kalendern' })
+      expect(screen.getByRole('checkbox', { name: /Farbpunkt vor den Titel/ })).not.toBeChecked()
+      intercept.set('GET /api/calendar', () => respond(otherCalendar()))
+      switchUser('u2')
+      expect(await screen.findByRole('checkbox', { name: 'Logik in den Kalendern' })).toBeChecked()
+      expect(
+        screen.queryByRole('checkbox', { name: 'Rechnernetze in den Kalendern' }),
+      ).not.toBeInTheDocument()
+      expect(screen.getByRole('checkbox', { name: /Farbpunkt vor den Titel/ })).toBeChecked()
+    })
+
+    it('drops changes of the last account that were not sent yet', async () => {
+      const { intercept } = mockApi(connected())
+      const user = renderCalendar()
+      await user.click(await screen.findByRole('checkbox', { name: 'Datenbanksysteme in den Kalendern' }))
+      await user.click(screen.getByRole('checkbox', { name: /Farbpunkt vor den Titel/ }))
+      intercept.set('GET /api/calendar', () => respond(otherCalendar()))
+      switchUser('u2')
+      window.dispatchEvent(new Event('pagehide'))
+      await wait()
+      expect(requests('PUT')).toHaveLength(0)
+    })
+
+    it('starts nothing for the last account after its running save', async () => {
+      const { intercept } = mockApi(connected())
+      let answer = () => {}
+      intercept.set(
+        'PUT /api/calendar/display',
+        () =>
+          new Promise((resolve) => {
+            answer = () => resolve(respond(calendarDisplaySchema.parse({ colorDots: true })))
+          }),
+      )
+      const user = renderCalendar()
+      await user.click(await screen.findByRole('checkbox', { name: /Farbpunkt vor den Titel/ }))
+      await waitFor(() => expect(requests('PUT')).toHaveLength(1), { timeout: 2000 })
+      await user.click(screen.getByRole('checkbox', { name: /Farbpunkt vor den Titel/ }))
+      await user.click(screen.getByRole('button', { name: 'Jetzt abgleichen' }))
+      intercept.set('GET /api/calendar', () => respond(otherCalendar()))
+      switchUser('u2')
+      answer()
+      await wait()
+      expect(requests('PUT')).toHaveLength(1)
+      expect(requests('POST')).toHaveLength(0)
+    })
+
+    it('ignores a late answer for the last account', async () => {
+      const { intercept } = mockApi(connected())
+      let answer = () => {}
+      intercept.set(
+        'POST /api/calendar/refresh',
+        () =>
+          new Promise((resolve) => {
+            answer = () => resolve(respond(connected()))
+          }),
+      )
+      const user = renderCalendar()
+      await user.click(await screen.findByRole('button', { name: 'Jetzt abgleichen' }))
+      await waitFor(() => expect(requests('POST')).toHaveLength(1))
+      intercept.set('GET /api/calendar', () => respond(otherCalendar()))
+      switchUser('u2')
+      expect(await screen.findByRole('checkbox', { name: 'Logik in den Kalendern' })).toBeInTheDocument()
+      answer()
+      await wait()
+      expect(screen.getByRole('checkbox', { name: 'Logik in den Kalendern' })).toBeInTheDocument()
+      expect(
+        screen.queryByRole('checkbox', { name: 'Rechnernetze in den Kalendern' }),
+      ).not.toBeInTheDocument()
+    })
+  })
+
+  it('reports no failed save for a link that was removed meanwhile', async () => {
+    const { intercept } = mockApi(TWO_LINKS())
+    let answer = () => {}
+    intercept.set(
+      'DELETE /api/calendar/sources/s2',
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve(respond(connected()))
+        }),
+    )
+    const saved = vi.fn(() => respond({ error: 'not_found' }, 404))
+    intercept.set('PUT /api/calendar/sources/s2/selection', saved)
+    const user = renderCalendar()
+    await user.click(await screen.findByRole('tab', { name: /Zweitfach/ }))
+    await user.click(screen.getByRole('button', { name: '„Zweitfach“ entfernen' }))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Entfernen' }),
+    )
+    await user.click(await screen.findByRole('checkbox', { name: 'Logik in den Kalendern' }))
+    answer()
+    expect(
+      await screen.findByRole('heading', { name: 'Deine Stud.IP-Verbindungen (1/4)' }),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(saved).toHaveBeenCalled(), { timeout: 2000 })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText('Wird gespeichert…')).not.toBeInTheDocument()
   })
 
   it('offers another try when the calendar or the session cannot be loaded', async () => {
