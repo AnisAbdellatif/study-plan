@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { type Preset, presetSchema } from '../schema/preset.ts'
-import { mergeImportResults, parseGradeImport } from './grade-import.ts'
-import { moveModule, setExamDate, setModuleResult, setTargetGrade } from './operations.ts'
+import { setModuleAttempts } from './attempts.ts'
+import { fitImportRow, mergeImportAttempts, mergeImportResults, parseGradeImport } from './grade-import.ts'
+import { findModule, moveModule, setExamDate, setModuleResult, setTargetGrade } from './operations.ts'
 import { createPlanFromPreset, type Plan, planSchema } from './plan.ts'
 import { applyPresetUpdate, diffPresetUpdate, hasPresetChanges } from './preset-update.ts'
 import { forkPlan, toSharedPlan } from './share.ts'
@@ -113,6 +114,72 @@ describe('parseGradeImport', () => {
     )
     expect(notAllowed).toMatchObject({ status: 'invalid', moduleCode: 'INF-101' })
     expect(passForGraded).toMatchObject({ status: 'invalid', moduleCode: 'MAT-102' })
+  })
+
+  describe('numbers that are not the grade', () => {
+    /** The first example module, 5 LP and named "Analysis 1", next to an "Analysis 2". */
+    const plan = (() => {
+      const preset = structuredClone(example)
+      const [first, second] = preset.modules
+      if (!first || !second) throw new Error('expected modules')
+      Object.assign(first, { name: 'Analysis 1', credits: 5 })
+      Object.assign(second, { name: 'Analysis 2', credits: 8 })
+      return planFor(preset)
+    })()
+    const code = plan.modules[0]?.code ?? ''
+    const read = (line: string) => parseGradeImport(line, plan)[0]
+
+    it.each([
+      ['Analysis 1\t5,0\t1,3\tBE', 1.3],
+      ['Analysis 1\t1,3\t5,0', 1.3],
+      ['Analysis 1\t5,0\t5,0\tNB', 5],
+      ['Analysis 1\t5,0\tNB', 5],
+      ['Analysis 1\tLP: 5,0\tNote 2,0', 2],
+      ['Analysis 1 am 2.10.2027 1,0', 1],
+    ])('reads the grade in %j', (line, grade) => {
+      expect(read(line)).toMatchObject({
+        status: 'matched',
+        moduleCode: code,
+        result: { kind: 'graded', grade },
+      })
+    })
+
+    it.each(['Analysis 1\t5,0\tBE', 'Analysis 1\t5,0', 'Analysis 1\t3,0\t1,3', 'Analysis 1\t1,3\tNB'])(
+      'leaves %j to the student',
+      (line) => {
+        const row = read(line)
+        expect(row).toMatchObject({ status: 'invalid', moduleCode: code })
+        expect(row?.result?.kind).not.toBe('graded')
+      },
+    )
+
+    it('imports nothing for an exam that is only registered', () => {
+      expect(read('Analysis 1\tAN\t5,0')).toMatchObject({ status: 'no_result', result: null })
+    })
+
+    it('does not take the digits of grades and dates for the number of a module', () => {
+      expect(read('Analysis 2\t1,3')).toMatchObject({ status: 'matched', moduleCode: plan.modules[1]?.code })
+      expect(read('Analysis\t2,0\t01.02.2027')).toMatchObject({ status: 'unmatched' })
+    })
+  })
+
+  it('reads the line again for a module picked by hand, so the grade survives', () => {
+    const plan = planFor(example)
+    const [row] = parseGradeImport('SQ-101 1,7', plan)
+    expect(row).toMatchObject({ status: 'matched', result: { kind: 'passed' } })
+    if (row)
+      expect(fitImportRow(row, findModule(plan, 'INF-101'), plan)).toEqual({ kind: 'graded', grade: 1.7 })
+  })
+
+  it('records a fail without a grade when the programme has no 5,0', () => {
+    const plan = planFor(example)
+    plan.rules.allowedValues = plan.rules.allowedValues.filter((grade) => grade !== 5)
+    const [row] = parseGradeImport('INF-101 nicht bestanden', plan)
+    expect(row).toMatchObject({ status: 'matched', result: { kind: 'failed' } })
+    const attempts = mergeImportAttempts([{ moduleCode: 'INF-101', result: { kind: 'failed' } }], plan)
+    expect(setModuleAttempts(plan, 'INF-101', attempts.get('INF-101') ?? []).modules[0]?.attempts).toEqual([
+      { attemptNo: 1, result: 'failed' },
+    ])
   })
 
   it('keeps the best of several attempts', () => {

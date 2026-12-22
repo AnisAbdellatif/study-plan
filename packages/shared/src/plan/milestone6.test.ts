@@ -5,11 +5,21 @@ import { type Preset, presetSchema } from '../schema/preset.ts'
 import { attemptEntries, attemptStatus, setModuleAttempts } from './attempts.ts'
 import { dueReminders } from './deadlines.ts'
 import { creditRequirements } from './eligibility.ts'
-import { mergeImportAttempts } from './grade-import.ts'
-import { findModule, moveModule, PlanError, setExamDate, setModuleResult } from './operations.ts'
+import { graduationForecast } from './forecast.ts'
+import { mergeImportAttempts, mergeImportResults } from './grade-import.ts'
+import {
+  currentResult,
+  findModule,
+  moveModule,
+  PlanError,
+  setExamDate,
+  setModuleResult,
+} from './operations.ts'
 import { createPlanFromPreset, type Plan, planSchema } from './plan.ts'
 import { diffPresetUpdate } from './preset-update.ts'
+import { summarizePlan } from './summary.ts'
 import { validatePlan } from './validation.ts'
+import { analyzeWhatIf } from './what-if.ts'
 
 const readPreset = (path: string) =>
   JSON.parse(readFileSync(new URL(`../../examples/${path}`, import.meta.url), 'utf8')) as Record<
@@ -124,12 +134,61 @@ describe('attempts', () => {
     expect(attemptEntries(module)).toEqual(entries)
     expect(planSchema.safeParse(plan).success).toBe(true)
 
-    expect(() => setModuleAttempts(plan, 'INF-101', [{ kind: 'passed' }])).toThrow(PlanError)
     expect(() => setModuleAttempts(plan, 'SQ-101', [{ kind: 'graded', grade: 1.0 }])).toThrow(PlanError)
     expect(() => setModuleAttempts(plan, 'INF-101', [{ kind: 'graded', grade: 1.5 }])).toThrow(PlanError)
     expect(() => setModuleAttempts(plan, 'INF-101', [{ kind: 'absent', date: '2027-02-30' }])).toThrow(
       PlanError,
     )
+  })
+
+  it('keeps a graded module passed or failed when its grade is missing', () => {
+    let plan = setModuleAttempts(planFor(example), 'INF-101', [{ kind: 'failed' }, { kind: 'passed' }])
+    plan = setModuleAttempts(plan, 'INF-102', [{ kind: 'failed' }])
+    plan = setModuleResult(plan, 'MAT-101', { kind: 'graded', grade: 2.0 })
+    const module = findModule(plan, 'INF-101')
+    expect(attemptEntries(module)).toEqual([{ kind: 'failed' }, { kind: 'passed' }])
+    expect(attemptStatus(module, plan)).toMatchObject({ passed: true, used: 1, pending: false })
+    expect(currentResult(module)).toEqual({ kind: 'passed' })
+
+    const credits = module.credits + findModule(plan, 'MAT-101').credits
+    expect(summarizePlan(plan)).toMatchObject({ credits: { earned: credits }, overall: { value: '2.0' } })
+    expect(graduationForecast(plan).earnedCredits).toBe(credits)
+    const whatIf = analyzeWhatIf(plan)
+    expect(whatIf.current).toBe('2.0')
+    expect(whatIf.openCodes).not.toContain('INF-101')
+    expect(whatIf.openCodes).toContain('INF-102')
+    expect(planSchema.safeParse(plan).success).toBe(true)
+  })
+
+  it('reports the result that counts, not the last entry', () => {
+    const result = (entries: Parameters<typeof setModuleAttempts>[2], rules?: Plan['rules']) =>
+      currentResult(findModule(setModuleAttempts(planFor(example), 'INF-101', entries), 'INF-101'), rules)
+    const passThenRetake = [
+      { kind: 'graded', grade: 2.0 },
+      { kind: 'graded', grade: 5.0 },
+    ] as const
+    expect(result(passThenRetake)).toEqual({ kind: 'graded', grade: 2.0 })
+    expect(result([...passThenRetake, { kind: 'registered' }])).toEqual({ kind: 'graded', grade: 2.0 })
+    expect(result([{ kind: 'graded', grade: 5.0 }, { kind: 'withdrawn' }])).toEqual({
+      kind: 'graded',
+      grade: 5.0,
+    })
+    expect(result([{ kind: 'registered' }])).toEqual({ kind: 'open' })
+
+    const improved = [
+      { kind: 'graded', grade: 2.0 },
+      { kind: 'graded', grade: 2.7 },
+    ] as const
+    expect(result(improved)).toEqual({ kind: 'graded', grade: 2.0 })
+    expect(result(improved, { ...example.gradeRules, attemptSelection: 'latest' })).toEqual({
+      kind: 'graded',
+      grade: 2.7,
+    })
+    const module = findModule(setModuleAttempts(planFor(example), 'INF-101', passThenRetake), 'INF-101')
+    expect(currentResult({ attempts: [...module.attempts].reverse() })).toEqual({
+      kind: 'graded',
+      grade: 2.0,
+    })
   })
 
   it('rebuilds attempt histories from a grade import', () => {
@@ -148,6 +207,19 @@ describe('attempts', () => {
       { kind: 'graded', grade: 2.3 },
     ])
     expect(merged.get('SQ-101')).toEqual([{ kind: 'failed' }])
+  })
+
+  it('keeps every line in order when the latest pass counts', () => {
+    const plan = planFor(example)
+    plan.rules.attemptSelection = 'latest'
+    const lines = [2.0, 5.0, 2.7].map((grade) => ({
+      moduleCode: 'INF-101',
+      result: { kind: 'graded' as const, grade },
+    }))
+    const attempts = mergeImportAttempts(lines, plan).get('INF-101') ?? []
+    expect(attempts).toEqual(lines.map((line) => line.result))
+    expect(mergeImportResults(lines, plan).get('INF-101')).toEqual({ kind: 'graded', grade: 2.7 })
+    expect(summarizePlan(setModuleAttempts(plan, 'INF-101', attempts)).overall.value).toBe('2.7')
   })
 })
 

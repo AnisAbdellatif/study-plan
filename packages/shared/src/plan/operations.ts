@@ -1,4 +1,5 @@
 import type { Attempt } from '../engine/compute.ts'
+import type { GradeRules } from '../schema/rules.ts'
 import { detachFromGroup, isPlaceholderId, type Plan, type PlanModule, type PlanSemester } from './plan.ts'
 import { type Term, termSchema } from './terms.ts'
 
@@ -78,8 +79,28 @@ export type ResultEntry =
   | { kind: 'passed' }
   | { kind: 'failed' }
 
-export function currentResult(module: PlanModule): ResultEntry {
-  const attempt = module.attempts.at(-1)
+/**
+ * The result that counts for a module: its passing attempt, otherwise the latest attempt that has a result. Of
+ * several passing attempts the best one counts, unless `rules` say the latest does.
+ */
+export function currentResult(
+  module: Pick<PlanModule, 'attempts'>,
+  rules?: Pick<GradeRules, 'passThreshold' | 'attemptSelection'>,
+): ResultEntry {
+  const attempts = module.attempts
+    .filter((attempt) => attempt.result === 'passed' || attempt.result === 'failed')
+    .sort((a, b) => a.attemptNo - b.attemptNo)
+  const passes = attempts.filter((attempt) =>
+    rules && attempt.grade !== undefined ? attempt.grade <= rules.passThreshold : attempt.result === 'passed',
+  )
+  const latest = passes.at(-1) ?? attempts.at(-1)
+  const attempt =
+    rules?.attemptSelection === 'latest'
+      ? latest
+      : passes.reduce(
+          (best, pass) => ((pass.grade ?? Infinity) < (best?.grade ?? Infinity) ? pass : best),
+          latest,
+        )
   if (!attempt) return { kind: 'open' }
   if (attempt.grade !== undefined) return { kind: 'graded', grade: attempt.grade }
   if (attempt.result === 'passed') return { kind: 'passed' }
