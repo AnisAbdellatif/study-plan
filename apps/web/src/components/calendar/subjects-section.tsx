@@ -3,18 +3,17 @@ import {
   type CalendarEvent,
   type CalendarSettings,
   calendarColor,
-  calendarSubjects,
   eventTitle,
-  groupedEvents,
   isPresetColor,
   type SubjectSettings,
   slotKey,
   withSubjectColors,
 } from '@study-plan/shared'
 import { ArrowRightLeft, ChevronRight, Merge, Pipette } from 'lucide-react'
-import { type FormEvent, useId, useMemo, useState } from 'react'
+import { type FormEvent, type ReactNode, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/cn.ts'
+import { useAnnounce } from '../announcer.tsx'
 import { Button } from '../ui/button.tsx'
 import { Dialog } from '../ui/dialog.tsx'
 import {
@@ -25,13 +24,14 @@ import {
   formatTime,
   groupEvents,
   parseSlot,
+  regroup,
   type SlotGroup,
   type SubjectGroup,
 } from './format.ts'
 
 const checkboxClass = 'mt-0.5 size-4 shrink-0 accent-indigo-600'
 const inputClass =
-  'mt-1 h-10 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
+  'mt-1 h-10 w-full rounded-lg bg-white px-3 text-base ring-1 sm:text-sm ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
 
 const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
 
@@ -58,14 +58,16 @@ interface Grouping {
  * as Stud.IP sends them; the student's grouping of courses into subjects is applied here.
  */
 export function SubjectsSection({ events, settings, onChange }: SectionProps) {
-  const courseSubjects = settings.courseSubjects
-  const grouped = useMemo(() => groupedEvents(events, { courseSubjects }), [events, courseSubjects])
+  const { t } = useTranslation('calendar')
+  const announce = useAnnounce()
+  const listRef = useRef<HTMLUListElement>(null)
+  const grouped = regroup(events, settings.courseSubjects).events
   const groups = useMemo(() => groupEvents(grouped), [grouped])
   const automatic = useMemo(() => new Map(events.map((event) => [event.course, event.subject])), [events])
 
   // New subjects get a colour straight away, as the server gives them on saving.
   const change = (next: CalendarSettings) =>
-    onChange(withSubjectColors(next, calendarSubjects(groupedEvents(events, next))))
+    onChange(withSubjectColors(next, regroup(events, next.courseSubjects).subjects))
   const grouping: Grouping = {
     subjects: groups.map((group) => group.subject),
     automatic,
@@ -76,13 +78,21 @@ export function SubjectsSection({ events, settings, onChange }: SectionProps) {
         else nextCourses[course] = subject
       }
       change({ ...settings, courseSubjects: nextCourses })
+      announce(t('subjects.moved', { subject }))
+      // The button that opened the dialog went with its card or row: go on where the courses are now.
+      requestAnimationFrame(() =>
+        [...(listRef.current?.children ?? [])]
+          .find((item) => item instanceof HTMLElement && item.dataset.subject === subject)
+          ?.querySelector('input')
+          ?.focus(),
+      )
     },
   }
 
   return (
-    <ul className="space-y-3">
+    <ul ref={listRef} className="space-y-3">
       {groups.map((group) => (
-        <li key={group.subject}>
+        <li key={group.subject} data-subject={group.subject}>
           <SubjectCard group={group} settings={settings} onChange={change} grouping={grouping} />
         </li>
       ))}
@@ -377,7 +387,10 @@ function SlotRow({
   const { t } = useTranslation('calendar')
   const checkboxId = useId()
   const key = slotKey(course, slot.slot)
-  const included = !settings.excludedSlots.includes(key)
+  // A slot of one date has no list of dates below, so its checkbox also stands for the date.
+  const only = slot.events.length === 1 ? slot.events[0] : undefined
+  const included =
+    !settings.excludedSlots.includes(key) && !(only && settings.hiddenEvents.includes(only.uid))
   const label = slotLabel(t, slot)
   const locations = [...new Set(slot.events.map((event) => event.location).filter(Boolean))]
   return (
@@ -392,13 +405,28 @@ function SlotRow({
             onChange({
               ...settings,
               excludedSlots: toggle(settings.excludedSlots, key, event.target.checked),
+              hiddenEvents:
+                only && event.target.checked
+                  ? toggle(settings.hiddenEvents, only.uid, true)
+                  : settings.hiddenEvents,
             })
           }
         />
         <label htmlFor={checkboxId} className="min-w-0">
-          <span className={cn('font-medium tabular-nums', !included && 'text-zinc-500 line-through')}>
+          <span
+            className={cn(
+              'font-medium tabular-nums',
+              (!included || only?.cancelled) && 'text-zinc-500 line-through',
+            )}
+          >
             {label}
           </span>
+          {only?.cancelled ? (
+            <>
+              {' '}
+              <CancelledBadge>{t('subjects.cancelled')}</CancelledBadge>
+            </>
+          ) : null}
           {slot.events.length > 1 ? (
             <span className="text-zinc-600 dark:text-zinc-400">
               {' '}
@@ -431,6 +459,12 @@ function SlotRow({
     </div>
   )
 }
+
+const CancelledBadge = ({ children }: { children: ReactNode }) => (
+  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[0.7rem] font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+    {children}
+  </span>
+)
 
 function DateRow({
   event,
@@ -466,11 +500,7 @@ function DateRow({
       >
         {day}
       </label>
-      {event.cancelled ? (
-        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[0.7rem] font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          {t('subjects.cancelled')}
-        </span>
-      ) : null}
+      {event.cancelled ? <CancelledBadge>{t('subjects.cancelled')}</CancelledBadge> : null}
     </div>
   )
 }

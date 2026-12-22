@@ -2,22 +2,25 @@ import { Tabs } from '@base-ui/react/tabs'
 import {
   type CalendarChange,
   type CalendarDisplay,
+  type CalendarFeedView,
   type CalendarFetchError,
   type CalendarOverview,
   type CalendarSelection,
   type CalendarSourceView,
-  calendarSubjects,
   feedEvents,
-  groupedEvents,
   linkSettings,
   selectionOf,
 } from '@study-plan/shared'
 import { Link, Navigate } from '@tanstack/react-router'
 import { ArrowLeft, Plus, RefreshCw } from 'lucide-react'
 import {
+  type Dispatch,
   type FormEvent,
   type ReactNode,
+  type RefObject,
+  type SetStateAction,
   useCallback,
+  useDeferredValue,
   useEffect,
   useId,
   useMemo,
@@ -26,8 +29,10 @@ import {
 } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { formatDateTime, useAccountSync } from '../components/account-sync.tsx'
+import { useAnnounce } from '../components/announcer.tsx'
+import { createDraft, type SaveState } from '../components/calendar/drafts.ts'
 import { FeedsSection, type LinkContext } from '../components/calendar/feeds-section.tsx'
-import { formatEventStart } from '../components/calendar/format.ts'
+import { formatEventStart, formatTime, regroup } from '../components/calendar/format.ts'
 import { LinkBadge, linkName } from '../components/calendar/links.tsx'
 import { SubjectsSection } from '../components/calendar/subjects-section.tsx'
 import { Button } from '../components/ui/button.tsx'
@@ -39,7 +44,7 @@ const cardClass = 'space-y-3 rounded-xl bg-white p-4 ring-1 ring-zinc-200 dark:b
 const linkClass = 'font-medium text-indigo-700 underline-offset-4 hover:underline dark:text-indigo-300'
 const mutedClass = 'text-sm text-zinc-600 dark:text-zinc-400'
 const fieldClass =
-  'mt-1 h-10 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
+  'mt-1 h-10 w-full rounded-lg bg-white px-3 text-base ring-1 sm:text-sm ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700'
 
 const FETCH_ERRORS = new Set<string>([
   'unreachable',
@@ -50,9 +55,6 @@ const FETCH_ERRORS = new Set<string>([
   'not_a_calendar',
   'empty',
 ] satisfies CalendarFetchError[])
-
-/** Settings are saved this long after the last change, so typing a short name sends one request. */
-const SAVE_DELAY_MS = 500
 
 function Alert({ children, tone = 'danger' }: { children: ReactNode; tone?: 'danger' | 'warning' }) {
   return (
@@ -69,13 +71,27 @@ function Alert({ children, tone = 'danger' }: { children: ReactNode; tone?: 'dan
   )
 }
 
+function RetryAlert({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const { t } = useTranslation('auth')
+  return (
+    <div className="space-y-2">
+      <Alert>{message}</Alert>
+      <Button size="sm" onClick={onRetry}>
+        {t('account.plan.retry')}
+      </Button>
+    </div>
+  )
+}
+
 function Section({
   title,
+  headingRef,
   intro,
   children,
   aside,
 }: {
   title: string
+  headingRef?: RefObject<HTMLHeadingElement | null>
   intro?: string
   children: ReactNode
   aside?: ReactNode
@@ -84,7 +100,8 @@ function Section({
   return (
     <section aria-labelledby={headingId} className="space-y-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h2 id={headingId} className="text-lg font-semibold">
+        {/* Takes the focus when the control that had it is gone. */}
+        <h2 id={headingId} ref={headingRef} tabIndex={-1} className="text-lg font-semibold">
           {title}
         </h2>
         {aside}
@@ -95,85 +112,151 @@ function Section({
   )
 }
 
-type SaveState = 'idle' | 'saving' | 'saved' | 'error'
+type OverviewSetter = Dispatch<SetStateAction<CalendarOverview | null>>
+
+const DISPLAY = 'display'
+
+/** The server trims short names. A space just typed has to stay, or the next word would be joined to the last. */
+const keepTyped = (stored: CalendarSelection, sent: CalendarSelection): CalendarSelection => ({
+  ...stored,
+  subjects: Object.fromEntries(
+    Object.entries(stored.subjects).map(([name, subject]) => {
+      const typed = sent.subjects[name]?.shortName
+      return [name, typed?.trim() === subject.shortName ? { ...subject, shortName: typed } : subject]
+    }),
+  ),
+})
 
 /**
- * The display options and each link's choices, kept locally and saved shortly after the last change: one request at
- * a time, and one per link or display however many changes were made.
+ * The display options and each link's choices, kept here and saved shortly after the last change. Each has its own
+ * draft, so one that fails to save neither blocks the others nor is hidden by them.
  */
-function useCalendarDrafts(overview: CalendarOverview) {
-  const initialSelections = useMemo(
-    () => Object.fromEntries(overview.sources.map((source) => [source.id, source.selection])),
-    [overview.sources],
+function useCalendarDrafts(
+  overview: CalendarOverview,
+  initialDisplay: CalendarDisplay,
+  setOverview: OverviewSetter,
+) {
+  const [display, setDisplay] = useState(initialDisplay)
+  const [selections, setSelections] = useState<Record<string, CalendarSelection>>(() =>
+    Object.fromEntries(overview.sources.map((source) => [source.id, source.selection])),
   )
-  const [display, setDisplay] = useState(overview.display)
-  const [selections, setSelections] = useState<Record<string, CalendarSelection>>(initialSelections)
-  const [state, setState] = useState<SaveState>('idle')
-  const timers = useRef(new Map<string, number>())
-  const pending = useRef(new Map<string, () => void>())
-  const queue = useRef<Promise<void>>(Promise.resolve())
+  const [states, setStates] = useState<Record<string, SaveState>>({})
 
-  // A fresh overview from the server (new link, sync) replaces the local copy.
-  useEffect(() => setDisplay(overview.display), [overview.display])
-  useEffect(() => setSelections(initialSelections), [initialSelections])
-  // Leaving the page or closing the tab saves what is still waiting instead of dropping it.
-  useEffect(() => {
-    const flush = () => {
-      for (const run of [...pending.current.values()]) run()
-    }
-    window.addEventListener('pagehide', flush)
-    return () => {
-      window.removeEventListener('pagehide', flush)
-      flush()
-    }
-  }, [])
-
-  const schedule = useCallback((key: string, save: () => Promise<unknown>) => {
-    setState('saving')
-    window.clearTimeout(timers.current.get(key))
-    const run = () => {
-      window.clearTimeout(timers.current.get(key))
-      timers.current.delete(key)
-      pending.current.delete(key)
-      queue.current = queue.current.then(() =>
-        save().then(
-          () => setState('saved'),
-          () => setState('error'),
-        ),
+  const [drafts] = useState(() => {
+    const showState = (key: string, state: SaveState) =>
+      setStates((current) => ({ ...current, [key]: state }))
+    /** The server moved the subjects of feeds along with their courses. */
+    const followSubjects = async () => {
+      const { feeds } = await calendarApi.get()
+      const subjects = new Map(feeds.map((feed) => [feed.id, feed.subjects]))
+      setOverview(
+        (current) =>
+          current && {
+            ...current,
+            feeds: current.feeds.map((feed) => {
+              const stored = subjects.get(feed.id)
+              return stored ? { ...feed, subjects: stored } : feed
+            }),
+          },
       )
     }
-    pending.current.set(key, run)
-    timers.current.set(key, window.setTimeout(run, SAVE_DELAY_MS))
-  }, [])
+    const selectionDraft = ({ id, selection }: CalendarSourceView) =>
+      createDraft(
+        selection,
+        async (next, base) => {
+          const stored = await calendarApi.saveSelection(id, next, base)
+          // Only the subject counts of the feeds wait for this; the choice itself is saved.
+          if (next.courseSubjects !== base.courseSubjects) void followSubjects().catch(() => {})
+          return keepTyped(stored, next)
+        },
+        (value, state) => {
+          setSelections((current) => ({ ...current, [id]: value }))
+          showState(id, state)
+        },
+      )
+    return {
+      display: createDraft(initialDisplay, calendarApi.saveDisplay, (value, state) => {
+        setDisplay(value)
+        showState(DISPLAY, state)
+      }),
+      selections: new Map(overview.sources.map((source) => [source.id, selectionDraft(source)])),
+      selectionDraft,
+    }
+  })
 
-  const updateDisplay = useCallback(
-    (next: CalendarDisplay) => {
-      setDisplay(next)
-      schedule('display', () => calendarApi.saveDisplay(next))
-    },
-    [schedule],
+  const flush = useCallback(
+    () =>
+      Promise.all([drafts.display.flush(), ...[...drafts.selections.values()].map((item) => item.flush())]),
+    [drafts],
   )
+
+  // Leaving the page or closing the tab saves what is still waiting instead of dropping it.
+  useEffect(() => {
+    const leave = () => void flush()
+    window.addEventListener('pagehide', leave)
+    return () => {
+      window.removeEventListener('pagehide', leave)
+      leave()
+    }
+  }, [flush])
+
+  /** Runs a request that answers with a new overview. Waiting changes are saved first, later ones stay. */
+  const load = useCallback(
+    async (request: () => Promise<CalendarOverview>, then?: (next: CalendarOverview) => void) => {
+      await flush()
+      const since = performance.now()
+      const next = await request()
+      if (next.display) drafts.display.accept(next.display, since)
+      const gone = new Set(drafts.selections.keys())
+      for (const source of next.sources) {
+        gone.delete(source.id)
+        const known = drafts.selections.get(source.id)
+        if (known) known.accept(source.selection, since)
+        else {
+          drafts.selections.set(source.id, drafts.selectionDraft(source))
+          setSelections((current) => ({ ...current, [source.id]: source.selection }))
+        }
+      }
+      for (const id of gone) {
+        drafts.selections.delete(id)
+        setStates(({ [id]: _, ...others }) => others)
+      }
+      setOverview(next)
+      then?.(next)
+    },
+    [drafts, flush, setOverview],
+  )
+
   const updateSelection = useCallback(
-    (sourceId: string, next: CalendarSelection) => {
-      setSelections((current) => ({ ...current, [sourceId]: next }))
-      schedule(sourceId, () => calendarApi.saveSelection(sourceId, next))
-    },
-    [schedule],
+    (sourceId: string, next: CalendarSelection) => drafts.selections.get(sourceId)?.change(next),
+    [drafts],
   )
 
-  return { display, selections, updateDisplay, updateSelection, state }
+  const { [DISPLAY]: displayState = 'idle', ...selectionStates } = states
+  const all = Object.values(states)
+  return {
+    display,
+    selections,
+    updateDisplay: drafts.display.change,
+    updateSelection,
+    load,
+    retry: flush,
+    displayFailed: displayState === 'error',
+    selectionFailed: Object.values(selectionStates).includes('error'),
+    state: (['error', 'saving', 'saved'] as const).find((state) => all.includes(state)) ?? 'idle',
+  }
 }
 
 export function CalendarPage() {
-  const { t } = useTranslation(['calendar', 'common'])
-  const { user, sessionPending } = useAccountSync()
+  const { t } = useTranslation(['calendar', 'common', 'auth'])
+  const { user, sessionPending, sessionFailed, retrySession } = useAccountSync()
   const [overview, setOverview] = useState<CalendarOverview | null>(null)
   const [loadError, setLoadError] = useState(false)
+  const headingRef = useRef<HTMLHeadingElement>(null)
 
-  const userId = user?.id
-  useEffect(() => {
-    if (!userId) return
+  const load = useCallback(() => {
     let active = true
+    setLoadError(false)
     calendarApi
       .get()
       .then((loaded) => {
@@ -185,7 +268,16 @@ export function CalendarPage() {
     return () => {
       active = false
     }
-  }, [userId])
+  }, [])
+
+  const userId = user?.id
+  useEffect(() => (userId ? load() : undefined), [userId, load])
+
+  /** The pressed button goes away with the error. */
+  const retry = (action: () => void) => () => {
+    action()
+    headingRef.current?.focus()
+  }
 
   if (sessionPending)
     return (
@@ -193,27 +285,44 @@ export function CalendarPage() {
         <LoadingText>{t('common:loading')}</LoadingText>
       </PageLayout>
     )
+  if (sessionFailed)
+    return (
+      <PageLayout>
+        <RetryAlert message={t('auth:account.unreachable')} onRetry={retrySession} />
+      </PageLayout>
+    )
   if (!user) return <Navigate to="/sign-in" replace />
 
   return (
-    <PageLayout>
+    <PageLayout headingRef={headingRef}>
       {loadError ? (
-        <Alert>{t('loadError')}</Alert>
+        <RetryAlert message={t('loadError')} onRetry={retry(load)} />
       ) : !overview ? (
         <LoadingText>{t('common:loading')}</LoadingText>
-      ) : overview.sources.length > 0 ? (
-        <ConnectedCalendar overview={overview} onOverview={setOverview} />
+      ) : overview.sources.length > 0 && overview.display ? (
+        <ConnectedCalendar
+          overview={overview}
+          initialDisplay={overview.display}
+          setOverview={setOverview}
+          onDisconnected={() => headingRef.current?.focus()}
+        />
       ) : (
         <section className={cardClass} aria-label={t('connect.title')}>
           <h2 className="font-semibold">{t('connect.title')}</h2>
-          <ConnectForm overview={overview} onDone={setOverview} />
+          <ConnectForm overview={overview} load={async (request) => setOverview(await request())} />
         </section>
       )}
     </PageLayout>
   )
 }
 
-function PageLayout({ children }: { children: ReactNode }) {
+function PageLayout({
+  children,
+  headingRef,
+}: {
+  children: ReactNode
+  headingRef?: RefObject<HTMLHeadingElement | null>
+}) {
   const { t } = useTranslation('calendar')
   return (
     <main className="mx-auto max-w-3xl space-y-6 px-4 py-8">
@@ -225,7 +334,9 @@ function PageLayout({ children }: { children: ReactNode }) {
           <ArrowLeft aria-hidden className="size-4" />
           {t('back')}
         </Link>
-        <h1 className="text-2xl font-semibold">{t('title')}</h1>
+        <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-semibold">
+          {t('title')}
+        </h1>
         <p className={`mt-2 ${mutedClass}`}>{t('intro')}</p>
       </div>
       {children}
@@ -236,13 +347,15 @@ function PageLayout({ children }: { children: ReactNode }) {
 function ConnectForm({
   overview,
   source,
-  onDone,
+  load,
   onCancel,
 }: {
   overview: CalendarOverview
   /** The link being replaced; without it, the form adds one. */
   source?: CalendarSourceView
-  onDone: (overview: CalendarOverview) => void
+  /** Runs the request and shows the overview it answers with. */
+  load: (request: () => Promise<CalendarOverview>) => Promise<void>
+  /** Set for a form that a button opened. */
   onCancel?: () => void
 }) {
   const { t } = useTranslation('calendar')
@@ -261,10 +374,8 @@ function ConnectForm({
     setError(null)
     try {
       const name = label.trim() || undefined
-      onDone(
-        source
-          ? await calendarApi.replaceSource(source.id, url, name)
-          : await calendarApi.addSource(url, name),
+      await load(() =>
+        source ? calendarApi.replaceSource(source.id, url, name) : calendarApi.addSource(url, name),
       )
       setUrl('')
       setLabel('')
@@ -316,6 +427,8 @@ function ConnectForm({
           type="url"
           inputMode="url"
           required
+          // biome-ignore lint/a11y/noAutofocus: the button that opened the form is gone, so the focus moves here.
+          autoFocus={onCancel !== undefined}
           autoComplete="off"
           spellCheck={false}
           aria-describedby={hintId}
@@ -361,24 +474,35 @@ function ConnectForm({
 /** The student's Stud.IP links: up to `maxSources`, each with its sync state. */
 function SourcesSection({
   overview,
-  onOverview,
+  load,
+  onDisconnected,
 }: {
   overview: CalendarOverview
-  onOverview: (overview: CalendarOverview) => void
+  load: (request: () => Promise<CalendarOverview>, then?: (next: CalendarOverview) => void) => Promise<void>
+  /** The last link is gone, and this section with it. */
+  onDisconnected: () => void
 }) {
   const { t } = useTranslation('calendar')
+  const announce = useAnnounce()
+  const headingRef = useRef<HTMLHeadingElement>(null)
   const [editing, setEditing] = useState<string | 'new' | null>(null)
+  /** Whose form was closed last: its button comes back and takes the focus. */
+  const [closed, setClosed] = useState<string | 'new' | null>(null)
   const [removing, setRemoving] = useState<CalendarSourceView | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const { sources, maxSources } = overview
   const last = sources.length === 1
+  const close = (focus: string | 'new') => {
+    setEditing(null)
+    setClosed(focus)
+  }
 
   const refresh = async () => {
     setRefreshing(true)
     setNotice(null)
     try {
-      onOverview(await calendarApi.refresh())
+      await load(calendarApi.refresh)
     } catch (failure) {
       setNotice(
         failure instanceof ApiError && failure.status === 429 ? t('source.tooSoon') : t('feeds.error'),
@@ -391,7 +515,14 @@ function SourcesSection({
   const remove = async (source: CalendarSourceView) => {
     setNotice(null)
     try {
-      onOverview(await calendarApi.removeSource(source.id))
+      await load(
+        () => calendarApi.removeSource(source.id),
+        (next) => {
+          announce(t('source.removed', { name: linkName(t, sources, source.id) }))
+          // The focused button went with the link.
+          requestAnimationFrame(next.sources.length > 0 ? () => headingRef.current?.focus() : onDisconnected)
+        },
+      )
     } catch {
       setNotice(t('feeds.error'))
     }
@@ -400,6 +531,7 @@ function SourcesSection({
   return (
     <Section
       title={t('source.title', { count: sources.length, max: maxSources })}
+      headingRef={headingRef}
       intro={t('source.intro', { max: maxSources })}
       aside={
         <Button size="sm" loading={refreshing} onClick={() => void refresh()}>
@@ -437,21 +569,24 @@ function SourcesSection({
               <ConnectForm
                 overview={overview}
                 source={source}
-                onDone={(next) => {
-                  onOverview(next)
-                  setEditing(null)
-                }}
-                onCancel={() => setEditing(null)}
+                load={(request) => load(request, () => close(source.id))}
+                onCancel={() => close(source.id)}
               />
             ) : (
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => setEditing(source.id)}>
+                <Button
+                  size="sm"
+                  autoFocus={closed === source.id}
+                  aria-label={t('source.changeLinkFor', { name: linkName(t, sources, source.id) })}
+                  onClick={() => setEditing(source.id)}
+                >
                   {t('source.changeLink')}
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
                   className="text-red-700 dark:text-red-400"
+                  aria-label={t('source.removeFor', { name: linkName(t, sources, source.id) })}
                   onClick={() => setRemoving(source)}
                 >
                   {t('source.remove')}
@@ -466,15 +601,12 @@ function SourcesSection({
           <h3 className="font-semibold">{t('source.addTitle')}</h3>
           <ConnectForm
             overview={overview}
-            onDone={(next) => {
-              onOverview(next)
-              setEditing(null)
-            }}
-            onCancel={() => setEditing(null)}
+            load={(request) => load(request, (next) => close(next.sources.at(-1)?.id ?? 'new'))}
+            onCancel={() => close('new')}
           />
         </div>
       ) : sources.length < maxSources ? (
-        <Button onClick={() => setEditing('new')}>
+        <Button autoFocus={closed === 'new'} onClick={() => setEditing('new')}>
           <Plus aria-hidden className="size-4" />
           {t('source.add')}
         </Button>
@@ -491,7 +623,7 @@ function SourcesSection({
         onOpenChange={(open) => {
           if (!open) setRemoving(null)
         }}
-        title={t('source.removeTitle')}
+        title={t('source.removeTitle', { name: removing ? linkName(t, sources, removing.id) : '' })}
         description={last ? t('source.removeLastBody') : t('source.removeBody')}
         confirmLabel={t('source.removeConfirm')}
         destructive
@@ -505,42 +637,56 @@ function SourcesSection({
 
 function ConnectedCalendar({
   overview,
-  onOverview,
+  initialDisplay,
+  setOverview,
+  onDisconnected,
 }: {
   overview: CalendarOverview
-  onOverview: (overview: CalendarOverview) => void
+  initialDisplay: CalendarDisplay
+  setOverview: OverviewSetter
+  onDisconnected: () => void
 }) {
   const { t } = useTranslation(['calendar', 'common'])
-  const { display, selections, updateDisplay, updateSelection, state } = useCalendarDrafts(overview)
+  const drafts = useCalendarDrafts(overview, initialDisplay, setOverview)
+  const { display, selections, updateDisplay, updateSelection, state } = drafts
+  const subjectsRef = useRef<HTMLHeadingElement>(null)
+  const displayRef = useRef<HTMLHeadingElement>(null)
   const alertsId = useId()
   const showKindId = useId()
   const dotsId = useId()
   const context = useMemo(
-    () => (display ? { sources: overview.sources, display, selections } : null),
+    () => ({ sources: overview.sources, display, selections }),
     [overview.sources, display, selections],
   )
-
-  if (!display || !context) return null
+  // Every feed counts its dates, so a keystroke is shown before the feeds follow.
+  const feedsContext = useDeferredValue(context)
+  const changeFeeds = useCallback(
+    (change: (feeds: CalendarFeedView[]) => CalendarFeedView[]) =>
+      setOverview((current) => current && { ...current, feeds: change(current.feeds) }),
+    [setOverview],
+  )
+  const retry = (heading: RefObject<HTMLHeadingElement | null>) => () => {
+    void drafts.retry()
+    // The pressed button goes away with the error.
+    heading.current?.focus()
+  }
 
   const saveStatus =
     state === 'saving' ? t('subjects.saving') : state === 'saved' ? t('subjects.saved') : null
 
   return (
     <>
-      <SourcesSection overview={overview} onOverview={onOverview} />
+      <SourcesSection overview={overview} load={drafts.load} onDisconnected={onDisconnected} />
 
       <Section title={t('feeds.title')} intro={t('feeds.intro')}>
-        <FeedsSection
-          feeds={overview.feeds}
-          context={context}
-          onFeedsChange={(feeds) => onOverview({ ...overview, feeds })}
-        />
+        <FeedsSection feeds={overview.feeds} context={feedsContext} onFeedsChange={changeFeeds} />
         <p className="text-xs text-zinc-600 dark:text-zinc-400">{t('feeds.secret')}</p>
         <p className="text-xs text-zinc-600 dark:text-zinc-400">{t('feeds.refreshNote')}</p>
       </Section>
 
       <Section
         title={t('subjects.title')}
+        headingRef={subjectsRef}
         intro={overview.sources.length > 1 ? t('subjects.introLinks') : t('subjects.intro')}
         aside={
           saveStatus ? (
@@ -550,11 +696,16 @@ function ConnectedCalendar({
           ) : null
         }
       >
-        {state === 'error' ? <Alert>{t('subjects.saveError')}</Alert> : null}
+        {drafts.selectionFailed ? (
+          <RetryAlert message={t('subjects.saveError')} onRetry={retry(subjectsRef)} />
+        ) : null}
         <SubjectsManager context={context} onChange={updateSelection} />
       </Section>
 
-      <Section title={t('display.title')}>
+      <Section title={t('display.title')} headingRef={displayRef}>
+        {drafts.displayFailed ? (
+          <RetryAlert message={t('subjects.saveError')} onRetry={retry(displayRef)} />
+        ) : null}
         <div className={cardClass}>
           <div className="flex items-start gap-2 text-sm">
             <input
@@ -614,7 +765,7 @@ function ConnectedCalendar({
             <ul className="divide-y divide-zinc-200 text-sm dark:divide-zinc-800">
               {overview.changes.slice(0, 12).map((change) => (
                 <ChangeRow
-                  key={`${change.detectedAt}|${change.uid}|${change.kind}`}
+                  key={`${change.detectedAt}|${change.uid}|${change.start}|${change.kind}`}
                   change={change}
                   context={context}
                 />
@@ -648,12 +799,13 @@ function SubjectsManager({
 
   const summary = (source: CalendarSourceView) => {
     const chosen = selections[source.id]
-    const subjects = calendarSubjects(chosen ? groupedEvents(source.events, chosen) : source.events)
-    const excluded = chosen?.excludedSubjects ?? []
+    if (!chosen) return { kept: 0, total: 0 }
+    const { subjects } = regroup(source.events, chosen.courseSubjects)
+    const excluded = chosen.excludedSubjects
     return { kept: subjects.filter((subject) => !excluded.includes(subject)).length, total: subjects.length }
   }
   const activeSummary = summary(active)
-  const keptDates = feedEvents(groupedEvents(active.events, selection), settings, null).length
+  const keptDates = feedEvents(regroup(active.events, selection.courseSubjects).events, settings, null).length
 
   const panel = (
     <>
@@ -696,7 +848,10 @@ function SubjectsManager({
               )
             })}
           </Tabs.List>
-          <Tabs.Panel value={active.id} className="mt-3 space-y-3 outline-none">
+          <Tabs.Panel
+            value={active.id}
+            className="mt-3 space-y-3 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-500"
+          >
             {panel}
           </Tabs.Panel>
         </Tabs.Root>
@@ -713,9 +868,14 @@ function ChangeRow({ change, context }: { change: CalendarChange; context: LinkC
   const index = sources.findIndex((source) => source.id === change.sourceId)
   const selection = change.sourceId ? selections[change.sourceId] : undefined
   const name = selection?.subjects[change.subject]?.shortName || change.course
+  // With the same start only the end moved, so the ends have to be shown.
+  const previousEnd = change.previousStart === change.start ? change.previousEnd : undefined
+  const until = (end: string) => `${formatEventStart(change.start)}–${formatTime(end)}`
   const detail =
     change.kind === 'moved' && change.previousStart
-      ? t('alerts.movedFrom', { time: formatEventStart(change.previousStart) })
+      ? t('alerts.movedFrom', {
+          time: previousEnd ? until(previousEnd) : formatEventStart(change.previousStart),
+        })
       : change.kind === 'room'
         ? t('alerts.roomFrom', { from: change.previousLocation || '–', to: change.location || '–' })
         : null
@@ -737,7 +897,9 @@ function ChangeRow({ change, context }: { change: CalendarChange; context: LinkC
         {t(`alerts.kinds.${change.kind}`)}
       </span>
       <span className="min-w-0 font-medium break-words">{name}</span>
-      <span className="text-zinc-600 tabular-nums dark:text-zinc-400">{formatEventStart(change.start)}</span>
+      <span className="text-zinc-600 tabular-nums dark:text-zinc-400">
+        {previousEnd ? until(change.end) : formatEventStart(change.start)}
+      </span>
       {detail ? (
         <span className="w-full text-xs break-words text-zinc-600 dark:text-zinc-400">{detail}</span>
       ) : null}

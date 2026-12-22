@@ -1,4 +1,9 @@
-import type { CalendarEvent } from '@study-plan/shared'
+import {
+  type CalendarEvent,
+  type CalendarSelection,
+  calendarSubjects,
+  groupedEvents,
+} from '@study-plan/shared'
 import { currentIntlLocale } from '../../i18n/index.ts'
 
 const formats = new Map<string, Intl.DateTimeFormat>()
@@ -46,6 +51,30 @@ export function abbreviate(name: string): string {
     .map((word) => word[0])
     .join('')
   return initials.length >= 2 ? initials.slice(0, 5) : name.slice(0, 8)
+}
+
+interface Regrouped {
+  courseSubjects: CalendarSelection['courseSubjects']
+  events: CalendarEvent[]
+  subjects: string[]
+}
+
+const regrouped = new WeakMap<readonly CalendarEvent[], Regrouped>()
+
+/**
+ * A link's dates in the subjects the student gave their courses, and those subjects. The last result per link is
+ * kept: the page needs it in many places on every keystroke, and only moving a course changes it.
+ */
+export function regroup(
+  events: readonly CalendarEvent[],
+  courseSubjects: CalendarSelection['courseSubjects'],
+): Regrouped {
+  const known = regrouped.get(events)
+  if (known?.courseSubjects === courseSubjects) return known
+  const grouped = groupedEvents(events, { courseSubjects })
+  const result = { courseSubjects, events: grouped, subjects: calendarSubjects(grouped) }
+  regrouped.set(events, result)
+  return result
 }
 
 export interface SlotGroup {

@@ -4,8 +4,6 @@ import {
   type CalendarSelection,
   type CalendarSourceView,
   calendarColor,
-  calendarSubjects,
-  groupedEvents,
   linkSettings,
   mixedFeedEvents,
 } from '@study-plan/shared'
@@ -20,7 +18,7 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react'
-import { type FormEvent, useId, useMemo, useState } from 'react'
+import { type FormEvent, memo, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { calendarApi } from '../../lib/api.ts'
 import { cn } from '../../lib/cn.ts'
@@ -28,6 +26,7 @@ import { useAnnounce } from '../announcer.tsx'
 import { Button } from '../ui/button.tsx'
 import { ConfirmDialog, Dialog } from '../ui/dialog.tsx'
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../ui/menu.tsx'
+import { regroup } from './format.ts'
 import { LinkBadge, LinkChip, linkName } from './links.tsx'
 
 /** Most calendar apps open webcal:// links in their subscribe dialog. */
@@ -57,8 +56,9 @@ const settingsOf = (context: LinkContext, id: string) => {
 /** The subjects of a link the student keeps. */
 const keptSubjects = (context: LinkContext, source: CalendarSourceView) => {
   const selection = context.selections[source.id]
-  const events = selection ? groupedEvents(source.events, selection) : source.events
-  return calendarSubjects(events).filter((subject) => !selection?.excludedSubjects.includes(subject))
+  if (!selection) return []
+  const excluded = new Set(selection.excludedSubjects)
+  return regroup(source.events, selection.courseSubjects).subjects.filter((subject) => !excluded.has(subject))
 }
 
 function feedDates(context: LinkContext, feed: Pick<CalendarFeedView, 'sources' | 'subjects'>) {
@@ -73,14 +73,24 @@ function feedDates(context: LinkContext, feed: Pick<CalendarFeedView, 'sources' 
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((item) => b.includes(item))
 
+/** The list with `feed` in it, in its old place if it was there. */
+const withFeed = (feeds: CalendarFeedView[], feed: CalendarFeedView) =>
+  feeds.some((item) => item.id === feed.id)
+    ? feeds.map((item) => (item.id === feed.id ? feed : item))
+    : [...feeds, feed]
+
 interface FeedsSectionProps {
   feeds: CalendarFeedView[]
   context: LinkContext
-  onFeedsChange: (feeds: CalendarFeedView[]) => void
+  /** Gets the change rather than a list: other answers may have changed the feeds while a request ran. */
+  onFeedsChange: (change: (feeds: CalendarFeedView[]) => CalendarFeedView[]) => void
 }
 
-export function FeedsSection({ feeds, context, onFeedsChange }: FeedsSectionProps) {
+/** Memoised, as every feed counts its dates: the page can then show a change to a subject before this list. */
+export const FeedsSection = memo(function FeedsSection({ feeds, context, onFeedsChange }: FeedsSectionProps) {
   const { t } = useTranslation('calendar')
+  const announce = useAnnounce()
+  const listRef = useRef<HTMLUListElement>(null)
   const [dialog, setDialog] = useState<{ feed: CalendarFeedView | null } | null>(null)
   const [busy, setBusy] = useState<'subjects' | 'mix' | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -100,28 +110,23 @@ export function FeedsSection({ feeds, context, onFeedsChange }: FeedsSectionProp
   }
 
   // One calendar per subject of each link, unless it is there already.
-  const missingSubjects = sources.flatMap((source) =>
-    keptSubjects(context, source)
-      .filter(
-        (subject) =>
-          !feeds.some(
-            (feed) =>
-              sameSet(feed.sources, [source.id]) &&
-              feed.subjects?.length === 1 &&
-              feed.subjects[0] === subject,
-          ),
-      )
-      .map((subject) => ({ source, subject })),
-  )
+  const missingSubjects = sources.flatMap((source) => {
+    const present = new Set(
+      feeds.flatMap((feed) =>
+        sameSet(feed.sources, [source.id]) && feed.subjects?.length === 1 ? feed.subjects : [],
+      ),
+    )
+    return keptSubjects(context, source)
+      .filter((subject) => !present.has(subject))
+      .map((subject) => ({ source, subject }))
+  })
   const addPerSubject = () =>
     run('subjects', async () => {
-      let next = feeds
       for (const { source, subject } of missingSubjects.slice(0, MAX_FEEDS - feeds.length)) {
         const shortName = context.selections[source.id]?.subjects[subject]?.shortName
         const name = (shortName || subject).slice(0, MAX_NAME_LENGTH)
         const created = await calendarApi.createFeed({ name, sources: [source.id], subjects: [subject] })
-        next = [...next, created]
-        onFeedsChange(next)
+        onFeedsChange((current) => withFeed(current, created))
       }
     })
 
@@ -133,9 +138,15 @@ export function FeedsSection({ feeds, context, onFeedsChange }: FeedsSectionProp
         sources: allIds,
         subjects: null,
       })
-      onFeedsChange([...feeds, created])
+      onFeedsChange((current) => withFeed(current, created))
     })
   const full = feeds.length >= MAX_FEEDS
+  const removed = (feed: CalendarFeedView) => {
+    onFeedsChange((current) => current.filter((item) => item.id !== feed.id))
+    announce(t('feeds.deleted', { name: feed.name }))
+    // The card with the focused button is gone.
+    requestAnimationFrame(() => listRef.current?.closest('section')?.querySelector('h2')?.focus())
+  }
 
   return (
     <div className="space-y-3">
@@ -147,15 +158,15 @@ export function FeedsSection({ feeds, context, onFeedsChange }: FeedsSectionProp
           {error}
         </p>
       ) : null}
-      <ul className="space-y-3">
+      <ul ref={listRef} className="space-y-3">
         {feeds.map((feed) => (
           <li key={feed.id}>
             <FeedCard
               feed={feed}
               context={context}
               onEdit={() => setDialog({ feed })}
-              onReplace={(next) => onFeedsChange(feeds.map((item) => (item.id === next.id ? next : item)))}
-              onDelete={() => onFeedsChange(feeds.filter((item) => item.id !== feed.id))}
+              onReplace={(next) => onFeedsChange((current) => withFeed(current, next))}
+              onDelete={() => removed(feed)}
             />
           </li>
         ))}
@@ -188,18 +199,14 @@ export function FeedsSection({ feeds, context, onFeedsChange }: FeedsSectionProp
           context={context}
           onClose={() => setDialog(null)}
           onSaved={(saved) => {
-            onFeedsChange(
-              feeds.some((item) => item.id === saved.id)
-                ? feeds.map((item) => (item.id === saved.id ? saved : item))
-                : [...feeds, saved],
-            )
+            onFeedsChange((current) => withFeed(current, saved))
             setDialog(null)
           }}
         />
       ) : null}
     </div>
   )
-}
+})
 
 function FeedCard({
   feed,
@@ -313,7 +320,7 @@ function FeedCard({
           readOnly
           value={feed.url}
           onFocus={(event) => event.target.select()}
-          className="h-10 min-w-0 flex-1 rounded-lg bg-zinc-50 px-3 font-mono text-xs ring-1 ring-zinc-300 ring-inset sm:h-8 dark:bg-zinc-950 dark:ring-zinc-700"
+          className="h-10 min-w-0 flex-1 rounded-lg bg-zinc-50 px-3 font-mono text-base ring-1 ring-zinc-300 ring-inset sm:h-8 sm:text-xs dark:bg-zinc-950 dark:ring-zinc-700"
         />
         <Button
           size="sm"
@@ -444,7 +451,7 @@ function FeedDialog({
             maxLength={MAX_NAME_LENGTH}
             value={name}
             onChange={(event) => setName(event.target.value)}
-            className="mt-1 h-10 w-full rounded-lg bg-white px-3 ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700"
+            className="mt-1 h-10 w-full rounded-lg bg-white px-3 text-base ring-1 sm:text-sm ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-zinc-950 dark:ring-zinc-700"
           />
         </div>
         {sources.length > 1 ? (
