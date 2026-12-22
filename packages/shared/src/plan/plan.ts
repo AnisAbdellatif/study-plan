@@ -44,7 +44,7 @@ export const planModuleSchema = presetModuleSchema.extend({
   examDate: z.iso.date().optional(),
   /** Added by the student, not part of the programme data. Kept through resets and programme updates. */
   custom: z.literal(true).optional(),
-  /** Set when a preset update removed the module but it stays in the plan because it has a result. */
+  /** Set when a preset update removed the module but it stays because of what the student entered, e.g. a result. */
   retired: z.literal(true).optional(),
   /**
    * The student takes this module only to learn it. It counts nowhere: not toward earned or planned credits,
