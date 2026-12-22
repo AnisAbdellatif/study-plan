@@ -5,6 +5,12 @@ export type StartMethod = (typeof START_METHODS)[number]
 export const isStartMethod = (value: unknown): value is StartMethod =>
   START_METHODS.includes(value as StartMethod)
 
-/** Unknown values are dropped; without a method the page picks one itself. */
-export const validateStartSearch = (search: Record<string, unknown>): { method?: StartMethod } =>
-  isStartMethod(search.method) ? { method: search.method } : {}
+/**
+ * Without a method the page picks one itself. An unknown value needs the explicit `undefined`:
+ * the router merges this over the raw search, so a missing key would let it through.
+ */
+export const validateStartSearch = (
+  search: Record<string, unknown>,
+): { method?: StartMethod | undefined } => ({
+  method: isStartMethod(search.method) ? search.method : undefined,
+})

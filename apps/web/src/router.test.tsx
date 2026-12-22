@@ -68,3 +68,20 @@ describe('a page that fails', () => {
     expect(screen.getByRole('main')).toContainElement(screen.getByRole('alert'))
   })
 })
+
+describe('search params', () => {
+  it.each([
+    ['/start', 'method', 'file'],
+    ['/admin', 'tab', 'accounts'],
+    ['/print', 'orientation', 'landscape'],
+  ])('of %s keep a known value and drop an unknown one', async (path, key, known) => {
+    const searchAt = async (value: string) => {
+      const history = createMemoryHistory({ initialEntries: [`${path}?${key}=${value}`] })
+      const router = createAppRouter(history)
+      await router.load()
+      return router.state.matches.at(-1)?.search
+    }
+    expect(await searchAt(known)).toHaveProperty(key, known)
+    expect(await searchAt('unknown')).toHaveProperty(key, undefined)
+  })
+})
