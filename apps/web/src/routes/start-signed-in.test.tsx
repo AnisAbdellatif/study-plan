@@ -9,7 +9,7 @@ import { createGuestStore, GuestStoreContext } from '../store/guest-store.ts'
 
 const session = vi.hoisted(() => ({ signedIn: false, pending: false, role: 'user' }))
 const sync = vi.hoisted(() => ({
-  linkedUserId: (): string | null => null,
+  mustSaveFirst: (): boolean => false,
   linkedPlanId: (): string | null => null,
   startNewPlan: async () => true,
 }))
@@ -41,7 +41,7 @@ beforeEach(async () => {
   await i18n.changeLanguage('de')
   window.localStorage.clear()
   session.role = 'user'
-  sync.linkedUserId = () => null
+  sync.mustSaveFirst = () => false
 })
 
 describe('sign-in link on the start page', () => {
@@ -73,7 +73,7 @@ describe('a plan that is saved in the account', () => {
   const createExample = async () => {
     session.signedIn = true
     session.pending = false
-    sync.linkedUserId = () => 'u1'
+    sync.mustSaveFirst = () => true
     createGuestStore(window.localStorage).replacePlan(createExamplePlan('linked'))
     const store = renderStart()
     const user = userEvent.setup()

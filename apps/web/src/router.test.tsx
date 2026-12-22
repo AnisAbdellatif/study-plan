@@ -77,6 +77,27 @@ describe('a page that fails', () => {
     }
   })
 
+  it('uses the previous language when the messages of the chosen one do not load', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { backendConnector } = i18n.services
+    const texts = i18n.getResourceBundle('en', 'common')
+    renderAt('/privacy')
+    await screen.findByRole('heading', { level: 1, name: 'Datenschutzerklärung' })
+    i18n.removeResourceBundle('en', 'common')
+    delete backendConnector.state['en|common']
+    const read = vi
+      .spyOn(backendConnector.backend, 'read')
+      .mockImplementation((...args: unknown[]) => (args[2] as (error: Error) => void)(new Error('offline')))
+    try {
+      await act(() => i18n.changeLanguage('en'))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Neu laden')
+    } finally {
+      read.mockRestore()
+      i18n.addResourceBundle('en', 'common', texts)
+      await act(() => i18n.changeLanguage('de'))
+    }
+  })
+
   it('still gives the skip link a target', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const { user } = renderAt('/legal-notice')

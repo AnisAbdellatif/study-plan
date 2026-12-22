@@ -16,7 +16,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
 
 const account = vi.hoisted(() => ({
   signedIn: true,
-  linkedUserId: (): string | null => null,
+  mustSaveFirst: (): boolean => false,
   startNewPlan: async () => true,
 }))
 
@@ -64,7 +64,7 @@ const grades = (value: Plan | null | undefined) => JSON.stringify(value ?? null)
 
 beforeEach(async () => {
   account.signedIn = true
-  account.linkedUserId = () => null
+  account.mustSaveFirst = () => false
   await appGradeKeyring.forgetAll()
   await appGradeKeyring.remember('richtig-langes-passwort', 'u1')
 })
@@ -91,7 +91,7 @@ describe('importing a plan file', () => {
   })
 
   const importOverLinked = async () => {
-    account.linkedUserId = () => 'u1'
+    account.mustSaveFirst = () => true
     const view = renderImport(plan('p1', 'Im Konto'))
     view.pick(fileOf(createGuestDocument(plan('p2', 'Datei'))))
     const dialog = await screen.findByRole('alertdialog', { name: 'Neuen Plan öffnen?' })

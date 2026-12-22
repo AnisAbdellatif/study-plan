@@ -147,7 +147,10 @@ const isStaleChunk = (error: unknown) =>
   )
 
 function RouteError({ error }: ErrorComponentProps) {
-  const { t } = useTranslation('common')
+  const { i18n } = useTranslation('common')
+  // The messages of the chosen language may be what failed to load.
+  const lng = [i18n.language, 'de', 'en'].find((language) => i18n.hasResourceBundle(language, 'common'))
+  const t = i18n.getFixedT(lng ?? i18n.language, 'common')
   return (
     <main className="mx-auto max-w-md px-4 py-16 text-center">
       <div role="alert" className="space-y-4">

@@ -12,7 +12,7 @@ export function useOpenPlan(): { isLinked: () => boolean; openPlan: (next: Plan)
   const store = useGuestStore()
   const { sync } = useAccountSync()
   const navigate = useNavigate()
-  const isLinked = () => sync.linkedUserId() !== null
+  const isLinked = () => sync.mustSaveFirst()
 
   return {
     isLinked,

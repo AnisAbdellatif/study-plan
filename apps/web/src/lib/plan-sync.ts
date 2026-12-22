@@ -305,6 +305,15 @@ export class PlanSync {
     return this.#readLink() !== null
   }
 
+  /**
+   * Whether the browser plan has to be saved and unlinked (startNewPlan) before another one takes its place. A plan
+   * the account did not take is only here, so replacing it is the student's choice, unless it is another account's.
+   */
+  mustSaveFirst(): boolean {
+    if (this.isInAccount() || this.#state.kind === 'foreign_plan') return true
+    return this.#read(NEW_PLAN_KEY) !== null && this.#options.store.getState().plan !== null
+  }
+
   /** Saves the browser plan as a new account plan. When that fails, retry() and later edits try again. */
   async uploadLocal(): Promise<void> {
     if (!this.#userId || !this.#options.store.getState().plan) return
@@ -479,7 +488,10 @@ export class PlanSync {
 
   /** Back to an earlier state after a failed action, saving the edits made in the meantime. */
   #restore(state: SyncState): void {
+    // An open question stays about the link it was asked for; another tab may have moved on since.
+    const askedAbout = this.#askedAbout
     this.#set(state)
+    this.#askedAbout = askedAbout
     this.#onStoreChange()
   }
 
@@ -641,11 +653,9 @@ export class PlanSync {
     if (!plan || this.#isSaved()) return
     if (!this.#readLink()) {
       if (!this.#uploadsNext()) {
-        // Another tab opened a plan that storage did not take, so this one is saved nowhere any more.
-        if (kind === 'synced') this.#set({ kind: 'no_account_plan' })
-        return
-      }
-      if (kind !== 'error') {
+        // Another tab that opens a plan has no link for a moment, so #save decides after the debounce.
+        if (kind !== 'synced') return
+      } else if (kind !== 'error') {
         void this.#push()
         return
       }
@@ -692,7 +702,11 @@ export class PlanSync {
       if (this.#state.kind !== 'synced') this.#set({ kind: 'synced', savedAt: plan.updatedAt })
       return true
     }
-    if (!link && !this.#uploadsNext()) return false
+    if (!link && !this.#uploadsNext()) {
+      // Another tab opened a plan that storage did not take, so this one is saved nowhere any more.
+      if (this.#state.kind === 'synced') this.#set({ kind: 'no_account_plan' })
+      return false
+    }
 
     /** False once the browser plan was unlinked or replaced while a request was running. */
     const stillLinked = () => {
@@ -723,7 +737,7 @@ export class PlanSync {
           return true
         }
         // The current plan, because it can have been edited since the upload started.
-        if (link.resealing === store.getState().plan?.updatedAt) {
+        if (link.resealing !== undefined && link.resealing === store.getState().plan?.updatedAt) {
           this.#apply(result.current, opened, userId, 'remote_newer')
           return true
         }

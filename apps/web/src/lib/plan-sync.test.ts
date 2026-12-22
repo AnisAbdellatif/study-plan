@@ -855,11 +855,81 @@ describe('PlanSync never loses edits', () => {
     },
   )
 
+  it('does not write a plan over the one of an answered conflict after switching failed', async () => {
+    const { api, storage, store, sync, open, other } = await linked()
+    const secondStore = createGuestStore(storage, () => new Date(nextTime()))
+    const second = new PlanSync({ store: secondStore, api, grades: sealer(), storage, debounceMs: 0 })
+    await second.start('user-1')
+    api.editElsewhere(open, (document) => ({
+      ...document,
+      plan: { ...document.plan, name: 'Vom Handy', updatedAt: nextTime() },
+    }))
+    store.updatePlan(rename('Offline bearbeitet'))
+    await settle()
+    secondStore.reload()
+    await settle()
+    expect(second.getState().kind).toBe('choose')
+
+    await sync.loadAccountPlan()
+    expect(await sync.switchTo(other)).toBe(true)
+    secondStore.reload()
+    expect(await second.switchTo('missing')).toBe(false)
+    expect(second.getState().kind).toBe('choose')
+    await second.keepBrowserPlan()
+
+    expect(api.plans.get(open)?.document.plan.name).toBe('Vom Handy')
+    expect(second.linkedPlanId()).toBe(other)
+  })
+
+  it('stays saved while another tab opens a plan', async () => {
+    const { api, storage, store, sync, other } = await linked()
+    const secondStore = createGuestStore(storage, () => new Date(nextTime()))
+    const second = new PlanSync({ store: secondStore, api, grades: sealer(), storage, debounceMs: 0 })
+    await second.start('user-1')
+    const states: string[] = []
+    second.subscribe(() => states.push(second.getState().kind))
+    // The storage event for the plan arrives before the new link is written.
+    const setItem = storage.setItem
+    storage.setItem = (key, value) => {
+      setItem(key, value)
+      if (key === STORAGE_KEY) secondStore.reload()
+    }
+    expect(await sync.switchTo(other)).toBe(true)
+    await settle()
+    expect(store.getState().plan?.name).toBe('Anderer Plan')
+    expect(secondStore.getState().plan?.name).toBe('Anderer Plan')
+    expect(second.getState().kind).toBe('synced')
+    expect(states).not.toContain('no_account_plan')
+  })
+
+  it('lets a plan be replaced that the account did not take, but not one it has or still gets', async () => {
+    const { api, store, sync } = await linked()
+    expect(sync.mustSaveFirst()).toBe(true)
+    await sync.startNewPlan()
+    expect(sync.mustSaveFirst()).toBe(false)
+    api.setOffline(true)
+    store.replacePlan(newPlan('Kein Platz'))
+    await settle()
+    expect(sync.mustSaveFirst()).toBe(true)
+
+    api.setOffline(false)
+    api.create = async () => {
+      throw new ApiError(409, 'too_many_plans')
+    }
+    await sync.retry()
+    expect(sync.getState()).toEqual({ kind: 'no_account_plan', limitReached: true })
+    expect(sync.mustSaveFirst()).toBe(false)
+    store.replacePlan(newPlan('Aus der Datei', 'local-2'))
+    expect(sync.getState()).toEqual({ kind: 'no_account_plan' })
+    expect(sync.linkedUserId()).toBeNull()
+  })
+
   it('says that a plan is saved nowhere once another tab unlinked it', async () => {
     const { storage, store, sync } = await linked()
     expect(sync.isInAccount()).toBe(true)
     storage.removeItem(LINK_KEY)
     store.updatePlan(rename('Ungesichert'))
+    await settle()
     expect(sync.getState().kind).toBe('no_account_plan')
     expect(sync.isInAccount()).toBe(false)
     expect(store.getState().plan?.name).toBe('Ungesichert')
@@ -1032,6 +1102,7 @@ describe('PlanSync and other accounts', () => {
     const sync = new PlanSync({ store, api, grades: sealer(), storage, debounceMs: 0 })
     await sync.start('user-b')
     expect(sync.getState()).toEqual({ kind: 'foreign_plan' })
+    expect(sync.mustSaveFirst()).toBe(true)
     store.updatePlan((plan) => plan)
     await sync.uploadLocal()
     await settle()
