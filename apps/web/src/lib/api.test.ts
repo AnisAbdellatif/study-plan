@@ -1,12 +1,21 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { planApi } from './api.ts'
+import { calendarApi, planApi } from './api.ts'
 
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
-it('gives up on a stalled plan request instead of waiting for ever', async () => {
+it.each([
+  ['plan', () => planApi.update('p1', {} as Parameters<typeof planApi.update>[1], 1)],
+  [
+    'calendar',
+    () => {
+      const display = {} as Parameters<typeof calendarApi.saveDisplay>[0]
+      return calendarApi.saveDisplay(display, display)
+    },
+  ],
+])('gives up on a stalled %s save instead of waiting for ever', async (_name, save) => {
   const timeout = new AbortController()
   const after = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal)
   vi.stubGlobal(
@@ -16,7 +25,7 @@ it('gives up on a stalled plan request instead of waiting for ever', async () =>
         init.signal?.addEventListener('abort', () => reject(init.signal?.reason))
       }),
   )
-  const saving = planApi.update('p1', {} as Parameters<typeof planApi.update>[1], 1)
+  const saving = save()
   timeout.abort(new DOMException('slow', 'TimeoutError'))
   await expect(saving).rejects.toThrow('slow')
   expect(after).toHaveBeenCalledWith(60_000)

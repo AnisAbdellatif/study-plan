@@ -87,10 +87,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export type SaveResult = { status: 'saved'; plan: PlanSummary } | { status: 'conflict'; current: StoredPlan }
 
 /** Saves run one after another, so a stalled one must end by itself. Long enough for a slow phone connection. */
-const PLAN_TIMEOUT_MS = 60_000
+const SAVE_TIMEOUT_MS = 60_000
 const planInit = (init: RequestInit = {}): RequestInit => ({
   ...init,
-  signal: AbortSignal.timeout(PLAN_TIMEOUT_MS),
+  signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
 })
 
 export const planApi = {
@@ -249,7 +249,12 @@ const MAX_KEEPALIVE_LENGTH = 20_000
 
 const saveInit = (body: unknown): RequestInit => {
   const text = JSON.stringify(body)
-  return { method: 'PUT', body: text, keepalive: text.length <= MAX_KEEPALIVE_LENGTH }
+  return {
+    method: 'PUT',
+    body: text,
+    keepalive: text.length <= MAX_KEEPALIVE_LENGTH,
+    signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
+  }
 }
 
 /** The student's Stud.IP calendars and the feeds made from them. The links never come back from the server. */
