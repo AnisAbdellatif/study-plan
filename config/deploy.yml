@@ -48,6 +48,9 @@ proxy:
 
 deploy_timeout: 60
 
+# Longer than the 100 s a chat answer may take (run-chat.ts), so a deploy doesn't cut off an open one.
+drain_timeout: 110
+
 env:
   clear:
     NODE_ENV: production
