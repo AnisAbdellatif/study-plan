@@ -64,7 +64,12 @@ function ModuleTable({ node, names }: { node: TraceNode; names: ReadonlyMap<stri
   const products = modules.reduce((sum, module) => sum + module.grade * module.weight, 0)
   return (
     <>
-      <div className="overflow-x-auto">
+      <section
+        aria-label={t('assistant.scrollArea')}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users scroll the wide table with the arrow keys
+        tabIndex={0}
+        className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-indigo-500"
+      >
         <table className={tableClass}>
           <thead>
             <tr>
@@ -91,7 +96,7 @@ function ModuleTable({ node, names }: { node: TraceNode; names: ReadonlyMap<stri
             </tr>
           </tbody>
         </table>
-      </div>
+      </section>
       {node.value !== null ? (
         <p className="mt-2 text-sm">
           {t('summary.calc.division', {
@@ -125,7 +130,12 @@ function CombineTable({ node, names }: { node: TraceNode; names: ReadonlyMap<str
   const total = rows.reduce((sum, row) => sum + row.weight, 0)
   return (
     <>
-      <div className="overflow-x-auto">
+      <section
+        aria-label={t('assistant.scrollArea')}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users scroll the wide table with the arrow keys
+        tabIndex={0}
+        className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-indigo-500"
+      >
         <table className={tableClass}>
           <thead>
             <tr>
@@ -146,7 +156,7 @@ function CombineTable({ node, names }: { node: TraceNode; names: ReadonlyMap<str
             ))}
           </tbody>
         </table>
-      </div>
+      </section>
       {node.value !== null ? (
         <p className="mt-2 text-sm">
           {t('summary.calc.combined', { mean: formatNumber(Number(node.value)) })}

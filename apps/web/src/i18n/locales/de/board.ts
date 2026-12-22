@@ -96,7 +96,7 @@ export const board = {
     unavailable: 'Der Studienassistent ist gerade nicht verfügbar.',
     consentTitle: 'Bevor du startest',
     consentText:
-      'Deine Fragen und die Studiengangsdaten deines Plans (Module, Beschreibungen aus dem Modulkatalog, Regeln der Prüfungsordnung) gehen über OpenRouter an ein Sprachmodell. OpenRouter sitzt in den USA, und auch der Anbieter des Modells kann außerhalb der EU sitzen, wo möglicherweise kein Datenschutzniveau wie in der EU besteht. Deine Noten, Ergebnisse, Prüfungstermine, dein Zielschnitt und deine Kontodaten werden nie übermittelt. Schreib keine persönlichen Daten in deine Fragen.',
+      'Deine Fragen und die Studiengangsdaten deines Plans (Module, Beschreibungen aus dem Modulhandbuch, Regeln der Prüfungsordnung) gehen über OpenRouter an ein Sprachmodell. OpenRouter sitzt in den USA, und auch der Anbieter des Modells kann außerhalb der EU sitzen, wo möglicherweise kein Datenschutzniveau wie in der EU besteht. Deine Noten, Ergebnisse, Prüfungstermine, dein Zielschnitt und deine Kontodaten werden nie übermittelt. Schreib keine persönlichen Daten in deine Fragen.',
     privacyLink: 'Mehr dazu in der Datenschutzerklärung',
     consentAccept: 'Verstanden, Assistent nutzen',
     inputLabel: 'Deine Frage',
@@ -391,8 +391,8 @@ export const board = {
     website: 'Webseite',
     remarks: 'Bemerkungen',
     catalogHint:
-      'Die Angaben stammen aus dem Modulkatalog und stehen in dessen Sprache. Maßgeblich ist der offizielle Katalog deiner Hochschule.',
-    noDetails: 'Für dieses Modul sind keine Angaben aus dem Modulkatalog gespeichert.',
+      'Die Angaben stammen aus dem Modulhandbuch und stehen in dessen Sprache. Maßgeblich ist das offizielle Modulhandbuch deiner Hochschule.',
+    noDetails: 'Für dieses Modul sind keine Angaben aus dem Modulhandbuch gespeichert.',
   },
   summary: {
     overview: 'Überblick',

@@ -1,6 +1,6 @@
 import { createPlanFromPreset, type Plan, setModuleResult } from '@study-plan/shared'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import i18n from '../i18n/index.ts'
@@ -139,7 +139,21 @@ describe('updating the programme data', () => {
     renderApp()
     expect(await screen.findByLabelText('Hochschule')).toHaveValue('Uni A')
     expect(window.sessionStorage.getItem(UPDATE_DRAFT_KEY)).toBeNull()
-    expect(window.sessionStorage.getItem(updateDraftKey('plan-test'))).toContain('Uni A')
+    // Drafts are written shortly after the last change.
+    await waitFor(() =>
+      expect(window.sessionStorage.getItem(updateDraftKey('plan-test')) ?? '').toContain('Uni A'),
+    )
+  })
+
+  it('warns about modules of the answer that the grade calculation leaves out', async () => {
+    const { user } = renderApp()
+    await user.click(await screen.findByRole('button', { name: 'Prompt erstellen' }))
+    const extra = { ...examplePreset2027.modules[0], code: 'NEU-1' }
+    await pasteAndCheck(
+      user,
+      fenced({ ...examplePreset2027, modules: [...examplePreset2027.modules, extra] }),
+    )
+    expect(await screen.findByText(/fehlt in der Notenberechnung.*NEU-1/)).toBeInTheDocument()
   })
 
   it('says that nothing changes when the answer matches the plan', async () => {

@@ -98,7 +98,8 @@ describe('a plan that is saved in the account', () => {
   it('stays open when the account cannot be reached', async () => {
     sync.startNewPlan = async () => false
     const store = await createExample()
-    expect(await screen.findByRole('alert')).toHaveTextContent('Dein bisheriger Plan ist unverändert.')
+    // The programme list can't load in this test and has its own alert.
+    expect(await screen.findByText(/Dein bisheriger Plan ist unverändert\./)).toHaveAttribute('role', 'alert')
     expect(store.getState().plan?.id).toBe('linked')
   })
 })

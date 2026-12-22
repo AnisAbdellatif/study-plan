@@ -1,6 +1,6 @@
 import { createPlanFromPreset } from '@study-plan/shared'
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { render, screen, within } from '@testing-library/react'
+import { render, renderHook, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '../i18n/index.ts'
@@ -8,6 +8,7 @@ import { createGuestStore, GuestStoreContext, STORAGE_KEY } from '../store/guest
 import { examplePreset } from '../test/fixtures.ts'
 import { AccountButton } from './account-button.tsx'
 import { ASSISTANT_CONSENT_KEY } from './study-assistant.tsx'
+import { setDraft, useConversation } from './study-assistant-store.ts'
 
 const mocks = vi.hoisted(() => ({
   signedIn: true,
@@ -73,6 +74,7 @@ describe('account button', () => {
   it('signs out from the account menu and stops syncing', async () => {
     mocks.signedIn = true
     window.localStorage.setItem(ASSISTANT_CONSENT_KEY, '1')
+    setDraft('u1', 'plan-a', 'Meine Frage')
     const router = renderAt('/plan/update')
     const user = userEvent.setup()
     expect(window.localStorage.getItem(STORAGE_KEY)).not.toBeNull()
@@ -88,6 +90,7 @@ describe('account button', () => {
     // Signing out also removes the plan from this browser.
     expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull()
     expect(window.localStorage.getItem(ASSISTANT_CONSENT_KEY)).toBeNull()
+    expect(renderHook(() => useConversation('u1', 'plan-a')).result.current.draft).toBe('')
   })
 
   it.each([

@@ -108,7 +108,7 @@ export const landing = {
       programme: {
         question: 'Ist mein Studiengang dabei?',
         answer:
-          'Für einige Studiengänge gibt es fertige Vorlagen. Fehlt deiner, erstellst du ihn mit einem Sprachmodell deiner Wahl aus deiner Prüfungsordnung und dem Modulkatalog.',
+          'Für einige Studiengänge gibt es fertige Vorlagen. Fehlt deiner, erstellst du ihn mit einem Sprachmodell deiner Wahl aus deiner Prüfungsordnung und dem Modulhandbuch.',
       },
       accuracy: {
         question: 'Wie verlässlich ist der berechnete Notenschnitt?',

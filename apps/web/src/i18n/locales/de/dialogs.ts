@@ -139,7 +139,7 @@ export const dialogs = {
       prerequisites: 'Voraussetzungen',
       requiresCredits: 'Mindestzahl an Leistungspunkten',
       maxAttempts: 'Anzahl Versuche',
-      details: 'Angaben aus dem Modulkatalog',
+      details: 'Angaben aus dem Modulhandbuch',
       elective: 'Wahlmodul',
       internship: 'Praktikum',
       alternativeGroup: 'Auswahl zwischen Alternativen',

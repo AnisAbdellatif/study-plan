@@ -154,7 +154,14 @@ export function useImportPlan(): { open: () => void; element: ReactNode } {
         {error?.details ? (
           <details className="text-xs text-zinc-600 dark:text-zinc-400">
             <summary className="cursor-pointer">{t('importPlan.technicalDetails')}</summary>
-            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap">{error.details}</pre>
+            <section
+              aria-label={t('importPlan.technicalDetails')}
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users scroll long details with the arrow keys
+              tabIndex={0}
+              className="mt-2 max-h-48 overflow-auto focus-visible:outline-2 focus-visible:outline-indigo-500"
+            >
+              <pre className="whitespace-pre-wrap">{error.details}</pre>
+            </section>
           </details>
         ) : null}
         <div className="mt-4 flex justify-end">

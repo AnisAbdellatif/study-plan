@@ -143,6 +143,14 @@ describe('programme flow on the start page', () => {
     expect(window.sessionStorage.getItem(DRAFT_KEY)).toBeNull()
   })
 
+  it('warns about modules of a pasted answer that the grade calculation leaves out', async () => {
+    const { user } = renderApp()
+    await describeProgramme(user)
+    const extra = { ...example.modules[0], code: 'NEU-1' }
+    await pasteAnswer(user, JSON.stringify({ ...example, modules: [...example.modules, extra] }))
+    expect(await screen.findByText(/fehlt in der Notenberechnung.*NEU-1/)).toBeInTheDocument()
+  })
+
   it('keeps the draft in sessionStorage', async () => {
     const first = renderApp()
     await describeProgramme(first.user)

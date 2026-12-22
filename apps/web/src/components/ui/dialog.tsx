@@ -26,11 +26,12 @@ interface CloseWatcherLike {
  * Android's Back closes the topmost open dialog instead of leaving the page, where the browser has CloseWatcher.
  * Escape never reaches the watcher: Base UI handles it and cancels the key event.
  */
-function useBackCloses(open: boolean, onOpenChange: (open: boolean) => void) {
-  const close = useEffectEvent(() => onOpenChange(false))
+function useBackCloses(open: boolean, onOpenChange?: (open: boolean) => void) {
+  const close = useEffectEvent(() => onOpenChange?.(false))
+  const closable = onOpenChange !== undefined
   useEffect(() => {
     const { CloseWatcher } = window as { CloseWatcher?: new () => CloseWatcherLike }
-    if (!open || !CloseWatcher || !window.matchMedia('(pointer: coarse)').matches) return
+    if (!open || !closable || !CloseWatcher || !window.matchMedia('(pointer: coarse)').matches) return
     let watcher: CloseWatcherLike
     const watch = () => {
       watcher = new CloseWatcher()
@@ -42,7 +43,7 @@ function useBackCloses(open: boolean, onOpenChange: (open: boolean) => void) {
     }
     watch()
     return () => watcher.destroy()
-  }, [open])
+  }, [open, closable])
 }
 
 export interface DialogProps {
@@ -56,7 +57,8 @@ export interface DialogProps {
   /** For dialogs with a form: a tap beside the dialog must not discard what was typed. */
   disablePointerDismissal?: boolean
   open: boolean
-  onOpenChange: (open: boolean) => void
+  /** Without it the dialog can only be left through its own buttons: no close button, no Escape, no Back. */
+  onOpenChange?: (open: boolean) => void
   title: string
   description?: ReactNode
   children: ReactNode
@@ -77,7 +79,7 @@ export function Dialog({
   return (
     <BaseDialog.Root
       open={open}
-      onOpenChange={(next) => onOpenChange(next)}
+      onOpenChange={(next) => onOpenChange?.(next)}
       disablePointerDismissal={disablePointerDismissal}
     >
       <BaseDialog.Portal>
@@ -91,12 +93,14 @@ export function Dialog({
           ) : null}
           <div className={fill ? 'mt-4 flex min-h-0 flex-1 flex-col' : 'mt-4'}>{children}</div>
           {/* Last in the popup, so opening it still focuses the first field. */}
-          <BaseDialog.Close
-            render={<Button variant="ghost" size="icon" className="absolute top-3 right-3" />}
-            aria-label={t('actions.close')}
-          >
-            <X aria-hidden className="size-4" />
-          </BaseDialog.Close>
+          {onOpenChange ? (
+            <BaseDialog.Close
+              render={<Button variant="ghost" size="icon" className="absolute top-3 right-3" />}
+              aria-label={t('actions.close')}
+            >
+              <X aria-hidden className="size-4" />
+            </BaseDialog.Close>
+          ) : null}
         </BaseDialog.Popup>
       </BaseDialog.Portal>
     </BaseDialog.Root>

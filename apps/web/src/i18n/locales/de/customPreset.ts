@@ -28,7 +28,7 @@ export const customPreset = {
     english:
       'Der Prompt ist absichtlich auf Englisch, weil Sprachmodelle englischen Anweisungen am zuverlässigsten folgen. Namen und Texte bleiben trotzdem in der Sprache deiner Dokumente.',
     privacy:
-      'Der Studienplaner schickt nichts an ein Sprachmodell. Du wählst das Modell selbst aus. Lies dir seine Datenschutzbedingungen durch, bevor du Dokumente hochlädst.',
+      'Study Plan schickt nichts an ein Sprachmodell. Du wählst das Modell selbst aus. Lies dir seine Datenschutzbedingungen durch, bevor du Dokumente hochlädst.',
   },
   answer: {
     heading: '3. Antwort einfügen',

@@ -9,12 +9,14 @@ import { downloadFile } from '../lib/files.ts'
 import type { PlanSync } from '../lib/plan-sync.ts'
 import { useGuestState, useGuestStore } from '../store/guest-store.ts'
 import { ASSISTANT_CONSENT_KEY } from './study-assistant.tsx'
+import { forgetOtherConversations } from './study-assistant-store.ts'
 import { Button } from './ui/button.tsx'
 import { ConfirmDialog, Dialog } from './ui/dialog.tsx'
 import { useExportPlan } from './use-export-plan.ts'
 
-/** Agreeing to the assistant is personal, so the next person at this browser is asked again. */
-export function forgetAssistantConsent(): void {
+/** The assistant's conversations and the consent to it are personal, so the next person at this browser starts anew. */
+export function forgetAssistant(): void {
+  forgetOtherConversations(null)
   try {
     window.localStorage.removeItem(ASSISTANT_CONSENT_KEY)
   } catch {
@@ -65,7 +67,7 @@ export function useSignOut({ sync, user }: { sync: PlanSync; user: { id: string 
       }
       sync.stop()
       store.clear()
-      forgetAssistantConsent()
+      forgetAssistant()
       // The provider removes all keys once the session is gone, so a failure here gets a second try.
       if (user) await appGradeKeyring.forget(user.id).catch(() => undefined)
       await navigate({ to: '/start' })

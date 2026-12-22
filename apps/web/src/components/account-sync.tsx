@@ -23,7 +23,7 @@ import { type StorageLike, useGuestState, useGuestStore } from '../store/guest-s
 import { Button } from './ui/button.tsx'
 import { ConfirmDialog, Dialog } from './ui/dialog.tsx'
 import { useExportPlan } from './use-export-plan.ts'
-import { forgetAssistantConsent, useSignOut } from './use-sign-out.tsx'
+import { forgetAssistant, useSignOut } from './use-sign-out.tsx'
 
 export interface AccountUser {
   id: string
@@ -99,7 +99,6 @@ function ChoosePlanDialog({ sync, state }: { sync: PlanSync; state: SyncState })
   return (
     <Dialog
       open
-      onOpenChange={() => {}}
       title={t(`${text}.title`)}
       description={t(`${text}.description`, {
         remote: state.remote.name,
@@ -183,7 +182,6 @@ function GradesDialog({ sync, state, user }: { sync: PlanSync; state: SyncState;
   return (
     <Dialog
       open
-      onOpenChange={() => {}}
       title={unreadable ? t('sync.grades.unreadableTitle') : t('sync.grades.lockedTitle')}
       description={unreadable ? t('sync.grades.unreadableText') : t('sync.grades.lockedText')}
     >
@@ -261,12 +259,7 @@ function ForeignPlanDialog({
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   if (state.kind !== 'foreign_plan') return null
   return (
-    <Dialog
-      open
-      onOpenChange={() => {}}
-      title={t('sync.foreignPlan.title')}
-      description={t('sync.foreignPlan.text')}
-    >
+    <Dialog open title={t('sync.foreignPlan.title')} description={t('sync.foreignPlan.text')}>
       <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:justify-end">
         <Button variant="ghost" disabled={busy} onClick={() => setConfirmDiscard(true)}>
           {t('sync.foreignPlan.discard')}
@@ -322,7 +315,7 @@ export function AccountSyncProvider({ children }: { children: ReactNode }) {
     if (userId) {
       // Signed in over another account's session: that account's key must not stay either.
       if (linkedUser && linkedUser !== userId) {
-        forgetAssistantConsent()
+        forgetAssistant()
         void appGradeKeyring.forget(linkedUser).catch(() => undefined)
       }
       void sync.start(userId)
@@ -331,7 +324,7 @@ export function AccountSyncProvider({ children }: { children: ReactNode }) {
     // The session ended without the sign-out button (expired, revoked, signed out elsewhere): what belongs to an
     // account must not stay in this browser. A guest plan that was never linked stays.
     sync.endSession()
-    if (linkedUser) forgetAssistantConsent()
+    if (linkedUser) forgetAssistant()
     // A key can outlive its link, e.g. when removing it failed at sign-out. The next page load tries again.
     void appGradeKeyring.forgetAll().catch(() => undefined)
   }, [sync, userId, session.isPending, sessionFailed])

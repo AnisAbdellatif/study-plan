@@ -31,7 +31,7 @@ export const customPreset = {
     english:
       'The prompt is in English on purpose, because language models follow English instructions most reliably. Names and texts still stay in the language of your documents.',
     privacy:
-      'The study planner doesn’t send anything to a language model. You choose the model yourself. Check its privacy terms before you upload documents.',
+      'Study Plan doesn’t send anything to a language model. You choose the model yourself. Check its privacy terms before you upload documents.',
   },
   answer: {
     heading: '3. Paste the answer',

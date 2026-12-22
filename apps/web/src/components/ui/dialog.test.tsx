@@ -60,6 +60,14 @@ describe('Dialog', () => {
     expect(onOpenChange).toHaveBeenCalledTimes(2)
   })
 
+  it('offers no way to dismiss a dialog that has to be answered', () => {
+    stubBrowser({ coarse: true })
+    render(form({ onOpenChange: undefined }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Schließen' })).not.toBeInTheDocument()
+    expect(watchers).toHaveLength(0)
+  })
+
   it('closes only the topmost dialog with Back on a touch device, every time', () => {
     stubBrowser({ coarse: true })
     const closeForm = vi.fn()

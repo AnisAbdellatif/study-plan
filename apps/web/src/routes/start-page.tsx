@@ -295,7 +295,13 @@ export function StartPage() {
                 onCheck={extraction.check}
                 result={result}
               >
-                {result?.success ? <PresetPreview preset={result.preset} warnings={result.warnings} /> : null}
+                {result?.success ? (
+                  <PresetPreview
+                    preset={result.preset}
+                    warnings={result.warnings}
+                    notInAverage={result.notInAverage}
+                  />
+                ) : null}
               </AnswerPanel>
             </>
           ) : null}

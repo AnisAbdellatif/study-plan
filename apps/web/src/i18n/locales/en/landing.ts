@@ -110,7 +110,7 @@ export const landing = {
       programme: {
         question: 'Is my programme included?',
         answer:
-          'Some programmes have ready-made templates. If yours is missing, you create it with a language model of your choice from your examination regulations and module catalogue.',
+          'Some programmes have ready-made templates. If yours is missing, you create it with a language model of your choice from your examination regulations and module handbook.',
       },
       accuracy: {
         question: 'How reliable is the calculated grade average?',

@@ -95,7 +95,7 @@ describe('module details dialog', () => {
     expect(link).toHaveAttribute('href', 'https://example.org/modules/inf-101')
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-    expect(within(dialog).queryByText(/keine Angaben aus dem Modulkatalog/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/keine Angaben aus dem Modulhandbuch/)).not.toBeInTheDocument()
   })
 
   it('leads with the description and joins lines the PDF broke', async () => {
@@ -148,7 +148,7 @@ describe('module details dialog', () => {
 
     expect(row(dialog, 'Leistungspunkte')).toHaveTextContent(preset.creditLabel)
     expect(
-      within(dialog).getByText('Für dieses Modul sind keine Angaben aus dem Modulkatalog gespeichert.'),
+      within(dialog).getByText('Für dieses Modul sind keine Angaben aus dem Modulhandbuch gespeichert.'),
     ).toBeInTheDocument()
   })
 
