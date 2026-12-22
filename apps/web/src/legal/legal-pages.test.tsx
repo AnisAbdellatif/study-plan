@@ -57,12 +57,15 @@ describe('legal pages', () => {
     expect(screen.queryByText(/Speicherdauer der Server-Logs/)).not.toBeInTheDocument()
   })
 
-  it.each(['de', 'en'])('names the menu entry that deletes a plan as the board does (%s)', async (language) => {
-    await i18n.changeLanguage(language)
-    renderAt('/privacy')
-    const entry = i18n.t('board:header.deletePlan')
-    expect(await screen.findByText(new RegExp(`[„“]${entry}[“”]`))).toBeInTheDocument()
-  })
+  it.each(['de', 'en'])(
+    'names the menu entry that deletes a plan as the board does (%s)',
+    async (language) => {
+      await i18n.changeLanguage(language)
+      renderAt('/privacy')
+      const entry = i18n.t('board:header.deletePlan')
+      expect(await screen.findByText(new RegExp(`[„“]${entry}[“”]`))).toBeInTheDocument()
+    },
+  )
 
   it('moves focus to the German heading when the translation is left', async () => {
     await i18n.changeLanguage('en')
