@@ -103,7 +103,7 @@ export const landing = {
       account: {
         question: 'Brauche ich ein Konto?',
         answer:
-          'Nein. Ohne Konto wird dein Plan nur in diesem Browser gespeichert. Ein Konto brauchst du, wenn du deinen Plan auf mehreren Geräten nutzen, teilen, dich per E-Mail erinnern lassen oder den Studienassistenten fragen möchtest.',
+          'Nein. Ohne Konto wird dein Plan nur in diesem Browser gespeichert. Ein Konto brauchst du, wenn du deinen Plan auf mehreren Geräten nutzen, teilen, dich per E-Mail erinnern lassen, den Stundenplan-Kalender verwenden oder den Studienassistenten fragen möchtest.',
       },
       programme: {
         question: 'Ist mein Studiengang dabei?',
