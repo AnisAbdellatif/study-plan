@@ -43,6 +43,7 @@ API (`apps/api`, environment variables):
 - `PUBLIC_URL`: the address students open, e.g. `https://plan.example.org`. E-mail links and secure cookies derive from it.
 - `BETTER_AUTH_SECRET`: at least 32 random characters, e.g. from `openssl rand -base64 32`. Changing it signs everyone out.
 - `SMTP_URL` and `MAIL_FROM`: mail delivery for verification and password reset e-mails.
+- `CONTACT_EMAIL`: the mailbox that receives messages from the contact form, default `contact@study-plan.de`. Set your own when you run another instance; otherwise its messages go there.
 - `WEB_DIST`: path to `apps/web/dist` to serve the web app from the API process.
 - `IP_ADDRESS_HEADER`: behind a reverse proxy that sets it, e.g. `x-forwarded-for`, so rate limiting sees client IPs.
 - `PORT`: defaults to 3000.
@@ -92,7 +93,7 @@ The dev destination has its own database, secrets and superadmin, and never touc
 One-time setup:
 
 1. On the VPS: Docker and Caddy, and a deploy user in the `docker` group with your SSH key (`.kamal/kit/bin/kit host` can set up a fresh server). Create `/opt/study-plan` and `/opt/study-plan-dev`, owned by the deploy user, each with a filled-in `app.env` and `postgres.env` (`deploy/app.env.example`, `deploy/postgres.env.example`; `chmod 600`, no quotes around values). Point both domains at the VPS, copy `deploy/study-plan.site` to `/etc/caddy/`, add `import study-plan.site` to `/etc/caddy/Caddyfile` and reload Caddy. Open only ports 22, 80 and 443.
-2. In the GitHub repository, under Settings → Secrets and variables → Actions → Variables: the `VITE_OPERATOR_*` variables above, which are compiled into the web app. Nothing else: CI needs no deploy credentials.
+2. In the GitHub repository, under Settings → Secrets and variables → Actions → Variables: all the `VITE_*` variables above (operator, `VITE_HOSTING_PROVIDER` and `VITE_MAIL_PROVIDER`), which are compiled into the web app. Nothing else: CI needs no deploy credentials.
 3. On the machine that deploys: copy `.kamal/kit.local.env.example` to `.kamal/kit.local.env` and fill in the server (`SP_HOST`) and a GitHub token with only `read:packages` (`KAMAL_REGISTRY_PASSWORD`; the servers log in to ghcr.io with it). Then `.kamal/kit/bin/kit doctor -d production`.
 4. For each destination, once: `.kamal/kit/bin/kit kamal accessory boot postgres -d <destination>`, then `kit deploy -d <destination>` as above. The first deploy also starts kamal-proxy.
 5. After the first production deploy, sign in with `SUPERADMIN_EMAIL` and change the password.
