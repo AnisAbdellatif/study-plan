@@ -27,14 +27,14 @@ COPY packages/shared packages/shared
 COPY apps/web apps/web
 RUN bun run build
 
-# Runtime dependencies only.
+# Runtime dependencies of the API only: the web app is already compiled.
 FROM oven/bun:${BUN_VERSION} AS prod-deps
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY packages/shared/package.json packages/shared/
-RUN bun install --frozen-lockfile --production
+RUN bun install --frozen-lockfile --production --filter '@study-plan/api'
 
 FROM oven/bun:${BUN_VERSION}-slim
 WORKDIR /app
