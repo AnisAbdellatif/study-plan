@@ -1,4 +1,4 @@
-import { createPlanFromPreset, type ModuleDetails, type Plan } from '@study-plan/shared'
+import { createPlanFromPreset, type ModuleDetails, type Plan, type PlanModule } from '@study-plan/shared'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -124,6 +124,22 @@ describe('module details dialog', () => {
 
     expect(row(dialog, 'Webseite')).toHaveTextContent('javascript:alert(1)')
     expect(within(dialog).queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('tells modules that need it from modules that accept it as one of several', async () => {
+    const plan = makePlan(undefined)
+    const prerequisites = new Map<string, PlanModule['prerequisites']>([
+      ['MAT-101', ['INF-101']],
+      ['MAT-102', [{ anyOf: ['INF-101', 'MAT-101'] }]],
+    ])
+    const { user } = renderBoard({
+      ...plan,
+      modules: plan.modules.map((module) => ({ ...module, prerequisites: prerequisites.get(module.code) })),
+    })
+    const dialog = await openDetails(user, 'Grundlagen der Programmierung')
+
+    expect(row(dialog, 'Voraussetzung für')).toHaveTextContent(/^Lineare Algebra I$/)
+    expect(row(dialog, 'Eine von mehreren Möglichkeiten für')).toHaveTextContent(/^Analysis I$/)
   })
 
   it('shows a note for a module without details', async () => {
