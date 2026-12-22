@@ -7,9 +7,9 @@ import {
   calendarDisplaySchema,
   calendarSelectionSchema,
   calendarSubjects,
+  eventFilter,
   eventTitle,
   groupedEvents,
-  isEventIncluded,
   linkSettings,
   withSubjectColors,
 } from '@study-plan/shared'
@@ -97,6 +97,7 @@ export function diffEvents(
   now: Date,
 ): CalendarChange[] {
   const detectedAt = now.toISOString()
+  const isIncluded = eventFilter(settings)
   const upcoming = (event: CalendarEvent) => new Date(event.end).getTime() > now.getTime()
   const before = new Map<string, CalendarEvent[]>()
   for (const event of previous) before.set(event.uid, [...(before.get(event.uid) ?? []), event])
@@ -123,7 +124,7 @@ export function diffEvents(
   })
   for (const event of next) {
     const old = takeOld(event)
-    if (!isEventIncluded(event, settings)) continue
+    if (!isIncluded(event)) continue
     if (!old) {
       if (upcoming(event) && !event.cancelled) changes.push({ kind: 'added', ...base(event) })
       continue
@@ -139,7 +140,7 @@ export function diffEvents(
     }
   }
   for (const old of [...before.values()].flat()) {
-    if (isEventIncluded(old, settings) && upcoming(old) && !old.cancelled) {
+    if (isIncluded(old) && upcoming(old) && !old.cancelled) {
       changes.push({ kind: 'removed', ...base(old) })
     }
   }
