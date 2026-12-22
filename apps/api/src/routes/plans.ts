@@ -3,7 +3,7 @@ import { and, desc, eq, sql } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 import type { Database } from '../db/connection.ts'
-import { plan } from '../db/schema.ts'
+import { plan, user } from '../db/schema.ts'
 import { planUsage } from '../plan-limits.ts'
 import type { AppEnv } from '../types.ts'
 
@@ -52,15 +52,19 @@ export function planRoutes(db: Database) {
     if (planHasGrades(parsed.document.plan)) return gradesNotEncrypted(c)
 
     const userId = c.get('user').id
-    // Lowering a limit keeps existing plans; it only stops new ones.
-    const usage = await planUsage(db, userId)
-    if (usage.limit !== null && usage.count >= usage.limit)
-      return c.json({ error: 'too_many_plans', limit: usage.limit }, 409)
-
-    const [created] = await db
-      .insert(plan)
-      .values({ userId, name: parsed.document.plan.name, document: parsed.document })
-      .returning(summaryColumns)
+    const { limit, created } = await db.transaction(async (tx) => {
+      // Parallel requests of one account wait here, so each counts the plans the others added.
+      await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for('no key update')
+      // Lowering a limit keeps existing plans; it only stops new ones.
+      const usage = await planUsage(tx, userId)
+      if (usage.limit !== null && usage.count >= usage.limit) return { limit: usage.limit }
+      const [created] = await tx
+        .insert(plan)
+        .values({ userId, name: parsed.document.plan.name, document: parsed.document })
+        .returning(summaryColumns)
+      return { limit: usage.limit, created }
+    })
+    if (!created) return c.json({ error: 'too_many_plans', limit }, 409)
     return c.json(created, 201)
   })
 
