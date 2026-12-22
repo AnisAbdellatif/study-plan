@@ -71,9 +71,10 @@ export function analyzeWhatIf(plan: Plan, targetGrade?: number): WhatIfAnalysis 
             ? { ...module, attempts: [{ attemptNo: 1, result: 'passed', grade }] }
             : module,
       ),
+      plan.rules.allowedValues,
     ).value
 
-  const current = computeOverall(rules, counting).value
+  const current = computeOverall(rules, counting, plan.rules.allowedValues).value
   const hasOpen = open.length > 0
   // Every grade is tried: with dropped or best-of grades the overall grade can improve while the open one gets worse.
   const outcomes = hasOpen

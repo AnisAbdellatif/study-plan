@@ -70,7 +70,11 @@ export function summarizePlan(plan: Plan): PlanSummary {
   const heldBack = heldBackModuleCodes(plan.areas, plan)
 
   return {
-    overall: computeOverall(planGradeRules(plan), plan.modules.filter(countsForDegree)),
+    overall: computeOverall(
+      planGradeRules(plan),
+      plan.modules.filter(countsForDegree),
+      plan.rules.allowedValues,
+    ),
     credits: { earned: sum(passed), planned: sum(planned), required: plan.preset.totalCredits },
     semesters: plan.semesters.map((semester, index) => {
       const term = addTerms(plan.startTerm, index)

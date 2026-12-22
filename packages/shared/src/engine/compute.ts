@@ -369,16 +369,21 @@ function evaluateNode(node: AggregationNode, ctx: Context): NodeResult {
 
 /**
  * Computes the running overall grade from the modules recorded so far.
- * Pure: the same rules and records always give the same result and trace.
+ * Pure: the same rules and records always give the same result and trace. `roundTo` are the grades an average may be
+ * rounded to, when the rules accept more grades than the programme has (planGradeRules).
  */
-export function computeOverall(rules: GradeRules, records: Iterable<ModuleRecord>): OverallResult {
+export function computeOverall(
+  rules: GradeRules,
+  records: Iterable<ModuleRecord>,
+  roundTo: readonly number[] = rules.allowedValues,
+): OverallResult {
   const byCode = new Map<string, ModuleRecord>()
   for (const record of records) {
     if (byCode.has(record.code)) throw new GradeRuleError(`Duplicate record for module "${record.code}"`)
     byCode.set(record.code, record)
   }
 
-  const ctx: Context = { rules, records: byCode, allowedTenths: rules.allowedValues.map(gradeToTenths) }
+  const ctx: Context = { rules, records: byCode, allowedTenths: roundTo.map(gradeToTenths) }
   const root = evaluateNode(rules.aggregation, ctx)
   if (root.value === null) return { value: null, exact: null, countedCredits: 0, trace: root.trace }
 

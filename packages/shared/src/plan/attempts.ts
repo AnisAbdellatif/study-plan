@@ -94,7 +94,8 @@ export function attemptEntries(module: PlanModule): AttemptEntry[] {
 /**
  * Replaces a module's attempts, numbered in the given order. Attempt limits are not enforced here:
  * a plan records what happened, and validation points out attempts beyond the limit. A graded module may hold a
- * passed or failed attempt without a grade, because grades that cannot be decrypted are dropped.
+ * passed or failed attempt without a grade, because grades that cannot be decrypted are dropped. It may also keep a
+ * grade outside the plan's scale that it already has, e.g. from before a programme update.
  */
 export function setModuleAttempts(plan: Plan, code: string, entries: readonly AttemptEntry[]): Plan {
   const module = findModule(plan, code)
@@ -106,7 +107,10 @@ export function setModuleAttempts(plan: Plan, code: string, entries: readonly At
     switch (entry.kind) {
       case 'graded':
         if (module.grading !== 'graded') throw new PlanError(`Module "${code}" is not graded`)
-        if (!plan.rules.allowedValues.includes(entry.grade)) {
+        if (
+          !plan.rules.allowedValues.includes(entry.grade) &&
+          !module.attempts.some((attempt) => attempt.grade === entry.grade)
+        ) {
           throw new PlanError(`Grade ${entry.grade} is not allowed for this plan`)
         }
         return {

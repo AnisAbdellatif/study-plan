@@ -141,6 +141,34 @@ describe('attempts', () => {
     )
   })
 
+  it('writes back a grade outside the scale that the module already has, and never rounds to it', () => {
+    const nearest = { mode: 'round_to_nearest_allowed_ties_better', precision: 1 } as const
+    const base = planFor(example)
+    const attempt = (attemptNo: number, grade: number) => ({ attemptNo, result: 'passed' as const, grade })
+    const stored: Record<string, ReturnType<typeof attempt>[]> = {
+      'INF-101': [attempt(1, 1.5), attempt(2, 1.3)],
+      'INF-102': [attempt(1, 1.7)],
+    }
+    const plan: Plan = {
+      ...base,
+      rules: {
+        ...base.rules,
+        finalRounding: nearest,
+        aggregation: {
+          id: 'gesamtnote',
+          label: 'Gesamtnote',
+          weightMode: 'credits',
+          children: Object.keys(stored).map((module) => ({ kind: 'module', code: module })),
+        },
+      },
+      modules: base.modules.map((module) => ({ ...module, attempts: stored[module.code] ?? [] })),
+    }
+    expect(setModuleAttempts(plan, 'INF-101', attemptEntries(findModule(plan, 'INF-101')))).toEqual(plan)
+    // The mean of 1.3 and 1.7 is 1.5, which the programme doesn't have.
+    expect(summarizePlan(plan).overall.value).toBe('1.3')
+    expect(analyzeWhatIf(plan).current).toBe('1.3')
+  })
+
   it('keeps a graded module passed or failed when its grade is missing', () => {
     let plan = setModuleAttempts(planFor(example), 'INF-101', [{ kind: 'failed' }, { kind: 'passed' }])
     plan = setModuleAttempts(plan, 'INF-102', [{ kind: 'failed' }])
