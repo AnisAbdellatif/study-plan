@@ -8,6 +8,10 @@ import type { GradeSealer, OpenedDocument } from './grade-sealer.ts'
 export const LINK_KEY = 'study-plan:account-link'
 /** The account for which the next plan created in this browser becomes a new account plan, see startNewPlan. */
 export const NEW_PLAN_KEY = 'study-plan:account-new-plan'
+/** The browser plan that is in no account, but was meant for one: deleted elsewhere, or the account was full. */
+export const NOT_UPLOADED_KEY = 'study-plan:account-not-uploaded'
+/** The account whose session left an unreadable copy in this browser, see GuestStore.unreadableCopy. */
+export const COPY_OWNER_KEY = 'study-plan:account-unreadable-copy'
 
 export interface AccountLink {
   userId: string
@@ -16,12 +20,21 @@ export interface AccountLink {
   revision: number
   /** The plan's updatedAt at the last successful sync. A different value means unsaved local changes. */
   syncedUpdatedAt: string
+  /** The plan's updatedAt when it is only marked unsaved because its grades have to be encrypted again. */
+  resealing?: string
+}
+
+interface NotUploaded {
+  userId: string
+  /** The browser plan's own id, so the next plan made here is not taken for it. */
+  localPlanId: string
+  gone?: boolean
 }
 
 export type SyncState =
   | { kind: 'signed_out' }
   | { kind: 'loading' }
-  /** The session ended while the plan had edits the account doesn't have. It stays, linked, for the next sign-in. */
+  /** The session ended while the plan had edits the account doesn't have. It stays that account's for the next sign-in. */
   | { kind: 'session_ended' }
   /** This browser holds another account's plan with unsaved edits. It is neither shown nor uploaded. */
   | { kind: 'foreign_plan' }
@@ -30,7 +43,10 @@ export type SyncState =
    * holds as many plans as it may (`limitReached`). `gone`: it was in the account and was deleted elsewhere.
    */
   | { kind: 'no_account_plan'; limitReached?: boolean; gone?: boolean }
-  /** Signed in, and both the account and this browser have a plan that were never linked. */
+  /**
+   * Signed in, and the student has to say which plan to keep: the account and this browser have plans that were
+   * never linked, or another device saved the linked plan while this browser has unsaved edits to it.
+   */
   | { kind: 'choose'; remote: StoredPlan }
   | { kind: 'saving' }
   | { kind: 'synced'; savedAt: string; notice?: 'remote_newer' }
@@ -90,6 +106,15 @@ const samePlan = (a: Plan, b: Plan): boolean => {
   return a.updatedAt === b.updatedAt && canonical(a) === canonical(b)
 }
 
+/** The link for a browser plan that is the account's version. */
+const linkTo = (remote: StoredPlan, { plan, needsReseal }: OpenedDocument, userId: string): AccountLink => ({
+  userId,
+  planId: remote.id,
+  revision: remote.revision,
+  // A copy that has to be encrypted again is marked unsaved.
+  ...(needsReseal ? { syncedUpdatedAt: '', resealing: plan.updatedAt } : { syncedUpdatedAt: plan.updatedAt }),
+})
+
 function isLink(value: unknown): value is AccountLink {
   if (typeof value !== 'object' || value === null) return false
   const link = value as Record<string, unknown>
@@ -103,9 +128,11 @@ function isLink(value: unknown): value is AccountLink {
 
 /**
  * Keeps the browser plan and the account plan in step. The browser store stays the source the UI reads;
- * this class mirrors it to the server, with the grades encrypted. When another device saved in between, the
- * server version wins and the student is told, because silently overwriting another device's edits would lose
- * data. Otherwise the browser plan is only replaced once its edits are saved or the student gave them up.
+ * this class mirrors it to the server, with the grades encrypted. The browser plan is only replaced once its edits
+ * are saved or the student gave them up, so when another device saved in between, the student chooses.
+ *
+ * Whose plan it is stands in browser storage (the link, NEW_PLAN_KEY or NOT_UPLOADED_KEY) until then, also when the
+ * session ends: no other account gets to see it, and it goes back to where it belongs after the next sign-in.
  */
 export class PlanSync {
   readonly #options: PlanSyncOptions
@@ -144,15 +171,17 @@ export class PlanSync {
     this.#unsubscribe = this.#options.store.subscribe(() => this.#onStoreChange())
     this.#set({ kind: 'loading' })
 
-    const foreign = this.#readLink()
-    if (foreign && foreign.userId !== userId) {
-      const { store } = this.#options
-      if (store.unreadableCopy() !== null || hasUnsavedEdits(store.getState().plan, foreign)) {
+    const { store } = this.#options
+    const copyLeft = store.unreadableCopy() !== null
+    if (!copyLeft) this.#write(COPY_OWNER_KEY, null)
+    const copyOwner = this.#read(COPY_OWNER_KEY)
+    if (this.#isForeign(userId) || (copyOwner !== null && copyOwner !== userId)) {
+      if (copyLeft || hasUnsavedEdits(store.getState().plan, this.#readLink())) {
         this.#set({ kind: 'foreign_plan' })
         return
       }
       store.clear()
-      this.#writeLink(null)
+      this.#forgetOwner()
     }
 
     try {
@@ -181,10 +210,12 @@ export class PlanSync {
     }
     if (link) {
       this.#writeLink(null)
-      if (local) {
-        this.#set({ kind: 'no_account_plan', gone: true })
-        return
-      }
+      if (local) this.#writeNotUploaded({ userId, localPlanId: local.id, gone: true })
+    }
+    const notUploaded = this.#readNotUploaded()
+    if (notUploaded) {
+      this.#set({ kind: 'no_account_plan', ...(notUploaded.gone ? { gone: true } : {}) })
+      return
     }
 
     if (this.#uploadsNext()) {
@@ -216,43 +247,61 @@ export class PlanSync {
   /** Stops syncing, e.g. after signing out. The plan stays in this browser, unlinked from the account. */
   stop(): void {
     this.#detach()
-    this.#writeLink(null)
-    this.#write(NEW_PLAN_KEY, null)
+    this.#forgetOwner()
     this.#set({ kind: 'signed_out' })
   }
 
   /**
    * The session ended without the sign-out button. An account's plan must not stay in this browser, unless it has
-   * edits that exist nowhere else. A plan that was never linked stays.
+   * edits that exist nowhere else. A plan that never belonged to an account stays.
    */
   endSession(): void {
-    const link = this.#readLink()
-    if (link && hasUnsavedEdits(this.#options.store.getState().plan, link)) {
+    const { store } = this.#options
+    const owner = this.linkedUserId()
+    if (store.unreadableCopy() === null) this.#write(COPY_OWNER_KEY, null)
+    else if (owner !== null) this.#write(COPY_OWNER_KEY, owner)
+
+    const { plan } = store.getState()
+    if (owner !== null && plan && hasUnsavedEdits(plan, this.#readLink())) {
       this.#detach()
+      const record = () => this.#read(LINK_KEY) ?? this.#read(NEW_PLAN_KEY)
+      const kept = record()
+      // Once the student removed or replaced the plan, the next one must not be saved over it at the next sign-in.
+      this.#unsubscribe = store.subscribe(() => {
+        if (store.getState().plan?.id === plan.id) return
+        if (record() === kept) return this.stop()
+        // Another tab signed in and opened a plan, so the record is no longer about the kept one.
+        this.#detach()
+        this.#set({ kind: 'signed_out' })
+      })
       this.#set({ kind: 'session_ended' })
       return
     }
     this.stop()
-    if (link) this.#options.store.replacePlan(null)
+    if (owner !== null) store.replacePlan(null)
   }
 
   /** Resolves `foreign_plan` by giving up the other account's plan and its unsaved edits. */
   async discardForeignPlan(): Promise<void> {
-    if (this.#state.kind !== 'foreign_plan') return
-    this.#options.store.clear()
-    this.#writeLink(null)
-    this.#write(NEW_PLAN_KEY, null)
+    if (this.#state.kind !== 'foreign_plan' || !this.#userId) return
+    const { store } = this.#options
+    // Only an unreadable copy can be the other account's, next to a plan made while nobody was signed in.
+    const own = this.#isForeign(this.#userId) ? null : store.getState().plan
+    store.clear()
+    if (own) store.replacePlan(own)
+    else this.#forgetOwner()
     await this.resume()
   }
 
-  /** The account the browser plan is linked to, if any; it outlives the session in storage. */
+  /** The account the browser plan belongs to, if any; it outlives the session in storage. */
   linkedUserId(): string | null {
-    return this.#readLink()?.userId ?? null
+    return this.#readLink()?.userId ?? this.#read(NEW_PLAN_KEY) ?? this.#readNotUploaded()?.userId ?? null
   }
 
   /** Saves the browser plan as a new account plan. When that fails, retry() and later edits try again. */
   async uploadLocal(): Promise<void> {
     if (!this.#userId || !this.#options.store.getState().plan) return
+    this.#writeNotUploaded(null)
     this.#write(NEW_PLAN_KEY, this.#userId)
     await this.#push()
   }
@@ -263,7 +312,7 @@ export class PlanSync {
    */
   async switchTo(planId: string): Promise<boolean> {
     const userId = this.#userId
-    if (!userId || !(await this.flush()) || this.#userId !== userId) return false
+    if (!userId || !(await this.#readyToReplace(userId))) return false
     if (this.linkedPlanId() === planId) return true
     const before = this.#state
     this.#set({ kind: 'loading' })
@@ -288,7 +337,7 @@ export class PlanSync {
    */
   async startNewPlan(): Promise<boolean> {
     const userId = this.#userId
-    if (!userId || !(await this.flush()) || this.#userId !== userId) return false
+    if (!userId || !(await this.#readyToReplace(userId))) return false
     this.#emptyBrowser(userId)
     return true
   }
@@ -302,7 +351,7 @@ export class PlanSync {
     const userId = this.#userId
     // A push that is still running must not write to the plan, or its link, after the deletion.
     await this.#pushing
-    if (!userId || this.linkedPlanId() !== planId) return { status: 'failed' }
+    if (!userId || this.#isLoading() || this.linkedPlanId() !== planId) return { status: 'failed' }
     if (this.#timer) clearTimeout(this.#timer)
     this.#timer = null
     const before = this.#state
@@ -398,6 +447,15 @@ export class PlanSync {
     return this.#isSaved()
   }
 
+  #isLoading(): boolean {
+    return this.#state.kind === 'loading'
+  }
+
+  /** Whether the browser plan is saved and no other plan is being loaded, which would end up in its place. */
+  async #readyToReplace(userId: string): Promise<boolean> {
+    return !this.#isLoading() && (await this.flush()) && this.#userId === userId && !this.#isLoading()
+  }
+
   #set(state: SyncState): void {
     this.#state = state
     for (const listener of this.#listeners) listener()
@@ -455,9 +513,39 @@ export class PlanSync {
     }
   }
 
+  /** Null also when the browser holds another plan by now. */
+  #readNotUploaded(): NotUploaded | null {
+    try {
+      const record = JSON.parse(this.#read(NOT_UPLOADED_KEY) ?? 'null') as NotUploaded | null
+      const { plan } = this.#options.store.getState()
+      return record && typeof record.userId === 'string' && record.localPlanId === plan?.id ? record : null
+    } catch {
+      return null
+    }
+  }
+
+  #writeNotUploaded(record: NotUploaded | null): void {
+    this.#write(NOT_UPLOADED_KEY, record && JSON.stringify(record))
+  }
+
+  /** Whether the browser plan belongs to another account than `userId`. */
+  #isForeign(userId: string): boolean {
+    const owner = this.linkedUserId()
+    return owner !== null && owner !== userId
+  }
+
+  #forgetOwner(): void {
+    this.#writeLink(null)
+    this.#write(NEW_PLAN_KEY, null)
+    this.#writeNotUploaded(null)
+  }
+
   #writeLink(link: AccountLink | null): void {
-    // A linked plan is the new plan the intent was waiting for, or the student opened another one instead.
-    if (link) this.#write(NEW_PLAN_KEY, null)
+    // A linked plan is the new plan these records were waiting for, or the student opened another one instead.
+    if (link) {
+      this.#write(NEW_PLAN_KEY, null)
+      this.#writeNotUploaded(null)
+    }
     if (link && this.#options.store.getState().saveFailed) {
       // Storage still holds an older plan. A stored link would send that one to this account plan after a reload.
       this.#write(LINK_KEY, null)
@@ -513,13 +601,7 @@ export class PlanSync {
   }
 
   #apply(remote: StoredPlan, opened: OpenedDocument, userId: string, notice?: 'remote_newer'): void {
-    const link: AccountLink = {
-      userId,
-      planId: remote.id,
-      revision: remote.revision,
-      // A copy that has to be encrypted again is marked unsaved.
-      syncedUpdatedAt: opened.needsReseal ? '' : opened.plan.updatedAt,
-    }
+    const link = linkTo(remote, opened, userId)
     // The stored link goes first and comes back last, so it never belongs to another plan than the stored one. In
     // between memory has it, so the store change is recognised as already synced and not pushed back.
     this.#writeLink(null)
@@ -531,7 +613,12 @@ export class PlanSync {
   }
 
   #onStoreChange(): void {
-    const { kind } = this.#state
+    const state = this.#state
+    const { kind } = state
+    // What the state says about a plan doesn't hold for the next one.
+    if (state.kind === 'no_account_plan' && (state.gone || state.limitReached) && !this.#readNotUploaded()) {
+      this.#set({ kind: 'no_account_plan' })
+    }
     // While locked or unreadable, saving would replace grades this device can't read.
     if (!this.#userId || kind === 'loading' || PAUSED.has(kind)) return
     const { plan } = this.#options.store.getState()
@@ -575,7 +662,7 @@ export class PlanSync {
     const { store, api, grades } = this.#options
     // Another tab may have saved or edited the plan while this one waited for its turn.
     store.flush()
-    if (!store.getState().saveFailed) store.reload()
+    store.reload()
     const { plan } = store.getState()
     const link = this.#readLink()
     if (this.#userId !== userId || !plan) return false
@@ -611,16 +698,16 @@ export class PlanSync {
         if (this.#userId !== userId || !stillLinked()) return this.#moved(userId)
         // The "newer" version is this browser's own save, from another tab or a request whose answer got lost.
         if ([plan, sentBefore].some((sent) => sent && samePlan(sent, opened.plan))) {
-          this.#writeLink({
-            ...link,
-            revision: result.current.revision,
-            syncedUpdatedAt: opened.needsReseal ? '' : opened.plan.updatedAt,
-          })
+          this.#writeLink(linkTo(result.current, opened, userId))
           this.#pushAgain = true
           return true
         }
-        this.#apply(result.current, opened, userId, 'remote_newer')
-        return true
+        if (link.resealing === plan.updatedAt) {
+          this.#apply(result.current, opened, userId, 'remote_newer')
+          return true
+        }
+        this.#set({ kind: 'choose', remote: result.current })
+        return false
       }
       if (result.status === 'conflict') return false
       this.#writeLink({
@@ -636,9 +723,11 @@ export class PlanSync {
       if (!stillLinked()) return this.#moved(userId)
       if (link && error instanceof ApiError && error.status === 404) {
         this.#writeLink(null)
+        this.#writeNotUploaded({ userId, localPlanId: plan.id, gone: true })
         this.#set({ kind: 'no_account_plan', gone: true })
       } else if (error instanceof ApiError && error.code === 'too_many_plans') {
         this.#write(NEW_PLAN_KEY, null)
+        this.#writeNotUploaded({ userId, localPlanId: plan.id })
         this.#set({ kind: 'no_account_plan', limitReached: true })
       } else {
         this.#handle(error, userId)

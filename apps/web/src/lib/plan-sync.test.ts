@@ -36,9 +36,9 @@ function memoryStorage(): StorageLike & { data: Map<string, string> } {
 let tick = 0
 const nextTime = () => new Date(Date.UTC(2026, 8, 13, 10, 0, tick++)).toISOString()
 
-const newPlan = (name = 'Browserplan') =>
+const newPlan = (name = 'Browserplan', id = 'local') =>
   createPlanFromPreset(preset, {
-    id: 'local',
+    id,
     startTerm: { season: 'winter', year: 2026 },
     now: new Date(nextTime()),
     name,
@@ -209,7 +209,7 @@ describe('PlanSync', () => {
     expect(sync.getState().kind).toBe('synced')
   })
 
-  it('lets the server win a conflict and says so', async () => {
+  it('asks when another device saved while this browser has unsaved edits', async () => {
     const { store, api, sync } = setup()
     store.replacePlan(newPlan())
     await sync.start('user-1')
@@ -222,7 +222,13 @@ describe('PlanSync', () => {
     store.updatePlan((plan) => moveModule(plan, 'INF-101', 's3'))
     await settle()
 
-    expect(sync.getState()).toMatchObject({ kind: 'synced', notice: 'remote_newer' })
+    expect(sync.getState()).toMatchObject({ kind: 'choose', remote: { revision: 2 } })
+    expect(store.getState().plan?.name).toBe('Browserplan')
+    expect(api.plans.get('plan-1')?.revision).toBe(2)
+    expect(sync.linkedPlanId()).toBe('plan-1')
+
+    await sync.loadAccountPlan()
+    expect(sync.getState().kind).toBe('synced')
     expect(store.getState().plan?.name).toBe('Vom Laptop')
     expect(api.plans.get('plan-1')?.revision).toBe(2)
   })
@@ -446,8 +452,9 @@ describe('PlanSync with encrypted grades', () => {
       plan: { ...document.plan, name: 'Vom Handy', updatedAt: nextTime() },
     }))
     laptop.store.updatePlan((plan) => moveModule(plan, 'INF-101', 's3'))
-    await settle()
-    await settle()
+    await vi.waitFor(() => expect(laptop.sync.getState().kind).toBe('choose'))
+    await laptop.sync.loadAccountPlan()
+    await vi.waitFor(() => expect(laptop.sync.getState().kind).toBe('synced'))
     expect(laptop.store.getState().plan?.name).toBe('Vom Handy')
     expect(api.plans.get('plan-1')?.revision).toBe(3)
     expect(api.plans.get('plan-1')?.document.encryptedGrades).not.toEqual(oldGrades)
@@ -502,6 +509,28 @@ describe('PlanSync with encrypted grades', () => {
     expect(gradeOf(laptop.store)).toBe(1.3)
     const stored = api.plans.get('plan-1')?.document
     expect(stored?.encryptedGrades).toBeDefined()
+    expect(stored ? planHasGrades(stored.plan) : true).toBe(false)
+  })
+
+  it('loads a newer version without asking when only the encryption was outdated', async () => {
+    const api = fakeApi()
+    await api.create(createGuestDocument(graded('Altbestand')))
+    const update = api.update
+    api.update = async (...args) => {
+      api.update = update
+      api.editElsewhere('plan-1', (document) => ({
+        ...document,
+        plan: { ...document.plan, name: 'Vom Handy', updatedAt: nextTime() },
+      }))
+      return update(...args)
+    }
+    const laptop = device(api)
+    await laptop.keyring.remember('richtig-langes-passwort', 'user-1')
+    await laptop.sync.start('user-1')
+
+    await vi.waitFor(() => expect(api.plans.get('plan-1')?.revision).toBe(3))
+    expect(laptop.store.getState().plan?.name).toBe('Vom Handy')
+    const stored = api.plans.get('plan-1')?.document
     expect(stored ? planHasGrades(stored.plan) : true).toBe(false)
   })
 })
@@ -744,6 +773,145 @@ describe('PlanSync never loses edits', () => {
     expect(sync.getState()).not.toHaveProperty('notice')
   })
 
+  it('asks again when another device saves once more, also after a reload, until the edits are saved', async () => {
+    const { api, storage, store, sync, open, other } = await linked()
+    const saveElsewhere = () =>
+      api.editElsewhere(open, (document) => ({
+        ...document,
+        plan: { ...document.plan, name: 'Vom Handy', updatedAt: nextTime() },
+      }))
+    saveElsewhere()
+    store.updatePlan(rename('Offline bearbeitet'))
+    await settle()
+    expect(sync.getState().kind).toBe('choose')
+    expect(await sync.flush()).toBe(false)
+    expect(await sync.switchTo(other)).toBe(false)
+    expect(await sync.startNewPlan()).toBe(false)
+
+    saveElsewhere()
+    await sync.keepBrowserPlan()
+    const latest = api.plans.get(open)?.revision
+    expect(sync.getState()).toMatchObject({ kind: 'choose', remote: { revision: latest } })
+
+    const reloadedStore = createGuestStore(storage, () => new Date(nextTime()))
+    const reloaded = new PlanSync({ store: reloadedStore, api, grades: sealer(), storage, debounceMs: 0 })
+    await reloaded.start('user-1')
+    expect(reloaded.getState()).toMatchObject({ kind: 'choose', remote: { id: open, revision: latest } })
+    expect(reloadedStore.getState().plan?.name).toBe('Offline bearbeitet')
+
+    await reloaded.keepBrowserPlan()
+    expect(reloaded.getState().kind).toBe('synced')
+    expect(api.plans.get(open)?.name).toBe('Offline bearbeitet')
+  })
+
+  it('keeps asking when deleting the plan of an open conflict fails', async () => {
+    const { api, store, sync, open, other } = await linked()
+    api.editElsewhere(open, (document) => ({ ...document, plan: { ...document.plan, name: 'Vom Handy' } }))
+    store.updatePlan(rename('Offline bearbeitet'))
+    await settle()
+    api.setOffline(true)
+    expect(await sync.deleteCurrentPlan(open)).toEqual({ status: 'failed' })
+    expect(sync.getState().kind).toBe('choose')
+    api.setOffline(false)
+    expect(await sync.deleteCurrentPlan(open)).toEqual({ status: 'deleted', nextId: other })
+  })
+
+  it('keeps saving after a second plan was opened while the first was still loading', async () => {
+    const { api, store, sync, open, other } = await linked()
+    const third = (await api.create(createGuestDocument(newPlan('Dritter Plan')))).id
+    const get = api.get
+    api.get = async (id) => {
+      await new Promise((resolve) => setTimeout(resolve, id === other ? 5 : 20))
+      return get(id)
+    }
+    const first = sync.switchTo(other)
+    await new Promise((resolve) => setTimeout(resolve, 1))
+    expect(sync.getState().kind).toBe('loading')
+    const actions = await Promise.all([
+      sync.switchTo(third),
+      sync.startNewPlan(),
+      sync.deleteCurrentPlan(open),
+    ])
+    expect(actions).toEqual([false, false, { status: 'failed' }])
+    expect(await first).toBe(true)
+    expect(api.plans.has(open)).toBe(true)
+
+    store.updatePlan(rename('Weiter bearbeitet'))
+    await settle()
+    expect(api.plans.get(other)?.name).toBe('Weiter bearbeitet')
+    expect(sync.getState().kind).toBe('synced')
+  })
+
+  it('does not save another tab’s plan into the open one when storage is full', async () => {
+    const { api, storage, store, sync, open, other } = await linked()
+    const setItem = storage.setItem
+    storage.setItem = (key, value) => {
+      if (key === STORAGE_KEY) throw new Error('QuotaExceededError')
+      setItem(key, value)
+    }
+    expect(await sync.switchTo(other)).toBe(true)
+
+    // The other tab still has the first plan, edits it, and the storage event arrives here.
+    storage.setItem = setItem
+    const secondStore = createGuestStore(storage, () => new Date(nextTime()))
+    secondStore.updatePlan(rename('Offener Plan, geändert'))
+    store.reload()
+    await settle()
+    expect(store.getState().plan?.name).toBe('Anderer Plan')
+    expect(api.plans.get(other)?.document.plan.name).toBe('Anderer Plan')
+    expect(api.plans.get(open)?.name).toBe('Offener Plan')
+  })
+
+  it('still offers the upload after a reload when the plan was deleted elsewhere', async () => {
+    const { api, storage, store, open } = await linked()
+    api.plans.delete(open)
+    store.updatePlan(rename('Noch hier'))
+    await settle()
+
+    const reload = async () => {
+      const next = createGuestStore(storage, () => new Date(nextTime()))
+      const reloaded = new PlanSync({ store: next, api, grades: sealer(), storage, debounceMs: 0 })
+      await reloaded.start('user-1')
+      return { store: next, sync: reloaded }
+    }
+    await reload()
+    const reloaded = await reload()
+    expect(reloaded.sync.getState()).toEqual({ kind: 'no_account_plan', gone: true })
+
+    // The next plan made here was never in the account.
+    reloaded.store.replacePlan(newPlan('Neuer Plan', 'local-2'))
+    expect(reloaded.sync.getState()).toEqual({ kind: 'no_account_plan' })
+    reloaded.store.replacePlan({ ...newPlan(), name: 'Noch hier' })
+
+    const again = await reload()
+    expect(again.sync.getState()).toEqual({ kind: 'no_account_plan', gone: true })
+    await again.sync.uploadLocal()
+    expect(again.sync.getState().kind).toBe('synced')
+    const names = [...api.plans.values()].map(({ document }) => document.plan.name)
+    expect(names.sort()).toEqual(['Anderer Plan', 'Noch hier'])
+    expect([...storage.data.keys()].sort()).toEqual([LINK_KEY, STORAGE_KEY].sort())
+  })
+
+  it('still offers the upload after a reload when the account was full', async () => {
+    const { api, storage, store, sync, open } = await linked()
+    await sync.startNewPlan()
+    const create = api.create
+    api.create = async () => {
+      throw new ApiError(409, 'too_many_plans')
+    }
+    store.replacePlan(newPlan('Kein Platz'))
+    await settle()
+    expect(sync.getState()).toEqual({ kind: 'no_account_plan', limitReached: true })
+
+    api.create = create
+    const reloaded = new PlanSync({ store, api, grades: sealer(), storage, debounceMs: 0 })
+    await reloaded.start('user-1')
+    expect(reloaded.getState()).toEqual({ kind: 'no_account_plan' })
+    await reloaded.uploadLocal()
+    expect(api.plans.size).toBe(3)
+    expect(api.plans.get(open)?.name).toBe('Offener Plan')
+  })
+
   it('saves an edit once when two tabs are open', async () => {
     let queue: Promise<unknown> = Promise.resolve()
     vi.stubGlobal('navigator', {
@@ -792,7 +960,7 @@ describe('PlanSync and other accounts', () => {
       store.updatePlan((plan) => ({ ...plan, name: 'Ungesichert von A' }))
       await settle()
     }
-    return { storage, store, sync }
+    return { api, storage, store, sync }
   }
 
   it('asks before giving up unsaved edits of another account and uploads nothing until then', async () => {
@@ -824,5 +992,115 @@ describe('PlanSync and other accounts', () => {
     expect(unsaved.sync.getState()).toEqual({ kind: 'session_ended' })
     expect(unsaved.store.getState().plan?.name).toBe('Ungesichert von A')
     expect(unsaved.sync.linkedUserId()).toBe('user-a')
+  })
+
+  it('does not save a plan made after the session ended over the account plan', async () => {
+    const { api, storage, store, sync } = await leftBehind({ unsaved: true })
+    api.setOffline(false)
+    sync.endSession()
+    store.updatePlan((plan) => ({ ...plan, name: 'Weiter bearbeitet' }))
+    expect(sync.getState()).toEqual({ kind: 'session_ended' })
+    store.replacePlan(null)
+    expect(sync.getState()).toEqual({ kind: 'signed_out' })
+    store.replacePlan(newPlan('Neuer Plan', 'local-2'))
+
+    const next = new PlanSync({ store, api, grades: sealer(), storage, debounceMs: 0 })
+    await next.start('user-a')
+    await settle()
+    expect(api.plans.get('plan-1')?.name).toBe('Plan von A')
+    expect(next.getState()).toMatchObject({ kind: 'choose', remote: { name: 'Plan von A' } })
+  })
+
+  it('does not unlink the plan another tab opened after the session ended here', async () => {
+    const { storage, store, sync } = await leftBehind({ unsaved: true })
+    sync.endSession()
+    const link = JSON.stringify({ userId: 'user-a', planId: 'plan-2', revision: 1, syncedUpdatedAt: '' })
+    storage.data.set(LINK_KEY, link)
+    store.replacePlan(newPlan('Aus dem anderen Tab', 'local-2'))
+    expect(sync.getState()).toEqual({ kind: 'signed_out' })
+    expect(storage.data.get(LINK_KEY)).toBe(link)
+  })
+
+  /** A's account has a plan, and a second one was made here whose first upload failed. */
+  async function neverUploaded() {
+    const all = await leftBehind({ unsaved: false })
+    await all.sync.startNewPlan()
+    all.api.setOffline(true)
+    all.store.replacePlan(newPlan('Neuer Plan von A', 'local-2'))
+    await settle()
+    expect(all.sync.getState()).toEqual({ kind: 'error' })
+    return all
+  }
+
+  it('uploads a new plan as a new one when the session ended before its first upload', async () => {
+    const { api, storage, store, sync } = await neverUploaded()
+    sync.endSession()
+    expect(sync.getState()).toEqual({ kind: 'session_ended' })
+    // A reload while signed out changes nothing.
+    new PlanSync({ store, api, grades: sealer(), storage, debounceMs: 0 }).endSession()
+
+    api.setOffline(false)
+    const next = new PlanSync({ store, api, grades: sealer(), storage, debounceMs: 0 })
+    await next.start('user-a')
+    expect(next.getState().kind).toBe('synced')
+    expect([...api.plans.values()].map((plan) => plan.name)).toEqual(['Plan von A', 'Neuer Plan von A'])
+  })
+
+  it.each([false, true])(
+    'hides a plan that was never uploaded from the next account (session ended: %s)',
+    async (ended) => {
+      const { storage, store, sync } = await neverUploaded()
+      if (ended) sync.endSession()
+      const api = fakeApi()
+      const next = new PlanSync({ store, api, grades: sealer(), storage, debounceMs: 0 })
+      expect(next.linkedUserId()).toBe('user-a')
+      await next.start('user-b')
+      expect(next.getState()).toEqual({ kind: 'foreign_plan' })
+      expect(api.plans.size).toBe(0)
+
+      await next.discardForeignPlan()
+      expect(next.getState()).toEqual({ kind: 'no_account_plan' })
+      expect(storage.data.size).toBe(0)
+    },
+  )
+
+  it('hides a plan that was deleted from its account from the next account', async () => {
+    const { api, storage, store, sync } = await leftBehind({ unsaved: false })
+    api.plans.clear()
+    store.updatePlan((plan) => ({ ...plan, name: 'Nur noch hier' }))
+    await settle()
+    sync.endSession()
+    expect(sync.getState()).toEqual({ kind: 'session_ended' })
+
+    const next = new PlanSync({ store, api: fakeApi(), grades: sealer(), storage, debounceMs: 0 })
+    await next.start('user-b')
+    expect(next.getState()).toEqual({ kind: 'foreign_plan' })
+  })
+
+  it('remembers whose unreadable copy is left after the session ended', async () => {
+    const { api, storage, store, sync } = await leftBehind({ unsaved: false })
+    storage.data.set(BACKUP_KEY, 'raw')
+    sync.endSession()
+    expect(store.getState().plan).toBeNull()
+    // Signed out: a reload, and a plan that belongs to nobody.
+    new PlanSync({ store, api, grades: sealer(), storage, debounceMs: 0 }).endSession()
+    store.replacePlan(newPlan('Ohne Konto', 'local-2'))
+
+    const other = new PlanSync({ store, api: fakeApi(), grades: sealer(), storage, debounceMs: 0 })
+    await other.start('user-b')
+    expect(other.getState()).toEqual({ kind: 'foreign_plan' })
+    other.endSession()
+    expect(store.unreadableCopy()).toBe('raw')
+
+    const owner = new PlanSync({ store, api, grades: sealer(), storage, debounceMs: 0 })
+    await owner.start('user-a')
+    expect(owner.getState().kind).toBe('choose')
+
+    await other.start('user-b')
+    expect(other.getState()).toEqual({ kind: 'foreign_plan' })
+    await other.discardForeignPlan()
+    expect(store.unreadableCopy()).toBeNull()
+    expect(store.getState().plan?.name).toBe('Ohne Konto')
+    expect([...storage.data.keys()]).toEqual([STORAGE_KEY])
   })
 })
