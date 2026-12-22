@@ -14,8 +14,8 @@
     "@study-plan/shared": "workspace:*",
     "better-auth": "^1.7.26",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.19",
-    "nodemailer": "^10.6.0",
+    "hono": "^4.13.27",
+    "nodemailer": "^10.6.7",
     "postgres": "^3.4.9",
     "zod": "^4.6.7"
   },
