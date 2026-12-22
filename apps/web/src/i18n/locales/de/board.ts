@@ -16,7 +16,6 @@ export const board = {
     restoreDefaultDone: 'Plan auf den Standard zurückgesetzt, Noten behalten',
     restoreDefaultDoneCleared: 'Plan auf den Standard zurückgesetzt, Noten entfernt',
     deletePlan: 'Plan löschen…',
-    deleteTitle: 'Diesen Plan löschen?',
     deleteDescription:
       'Dein Plan und alle eingetragenen Noten werden aus diesem Browser entfernt. Exportiere ihn vorher, wenn du ihn behalten willst.',
     deleteDescriptionAccount:
@@ -75,6 +74,10 @@ export const board = {
     deleteDescription:
       'Der Plan und alle darin eingetragenen Noten werden endgültig aus deinem Konto gelöscht. Der geöffnete Plan bleibt, wie er ist.',
     deleteError: 'Der Plan ließ sich nicht löschen. Versuche es noch einmal.',
+    switchError:
+      'Der Plan ließ sich nicht öffnen, der bisherige bleibt geöffnet. Prüfe deine Internetverbindung und versuche es noch einmal.',
+    newError:
+      'Deine letzten Änderungen ließen sich nicht im Konto speichern, deshalb bleibt dieser Plan geöffnet. Prüfe deine Internetverbindung und versuche es noch einmal.',
   },
   assistant: {
     title: 'Studienassistent',
@@ -116,6 +119,16 @@ export const board = {
       'Antworten sind unverbindlich und können Fehler enthalten. Maßgeblich sind Prüfungsordnung und Modulhandbuch.',
   },
   storage: {
+    goneFromAccount:
+      'Dieser Plan wurde in deinem Konto gelöscht, zum Beispiel auf einem anderen Gerät. Er liegt nur noch in diesem Browser. Du kannst ihn wieder im Konto sichern oder als Datei exportieren.',
+    unreadable:
+      'Hier liegt noch ein älterer Plan, der sich nicht lesen lässt und für den keine Sicherung möglich war. Solange er hier liegt, wird dein aktueller Plan nicht im Browser gespeichert. Lade ihn herunter und verwirf ihn danach.',
+    downloadUnreadable: 'Nicht lesbaren Plan herunterladen',
+    discardUnreadable: 'Verwerfen…',
+    discardTitle: 'Nicht lesbaren Plan verwerfen?',
+    discardText:
+      'Das ist die einzige Kopie dieses Plans. Sie wird endgültig gelöscht, und dein aktueller Plan wird gespeichert.',
+    discardConfirm: 'Endgültig verwerfen',
     limitReached:
       'Dieser Plan liegt nur in diesem Browser, und in deinem Konto ist kein Platz für einen weiteren Plan. Lösche einen Plan auf der Kontoseite oder exportiere diesen als Datei.',
     accountReminder:

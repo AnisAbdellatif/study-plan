@@ -22,6 +22,8 @@ export const auth = {
   },
   signIn: {
     verified: 'Deine E-Mail-Adresse ist bestätigt. Melde dich mit deinem Passwort an.',
+    verificationFailed:
+      'Der Bestätigungslink ist ungültig oder abgelaufen. Melde dich an: Ist deine Adresse noch nicht bestätigt, kannst du dir danach einen neuen Link schicken lassen.',
     title: 'Anmelden',
     intro:
       'Mit einem Konto ist dein Plan auf allen deinen Geräten verfügbar und nicht nur in diesem Browser.',
@@ -45,7 +47,7 @@ export const auth = {
     haveAccount: 'Schon ein Konto? Anmelden',
     checkTitle: 'Bestätige deine E-Mail-Adresse',
     checkText:
-      'Wir haben dir eine E-Mail an <strong>{{email}}</strong> geschickt. Öffne den Link darin, dann ist dein Konto aktiv und du bist angemeldet. Der Link ist eine Stunde gültig.',
+      'Wir haben dir eine E-Mail an <strong>{{email}}</strong> geschickt. Öffne den Link darin, um dein Konto zu aktivieren, und melde dich danach mit deinem Passwort an. Der Link ist eine Stunde gültig.',
     resent: 'Wir haben dir die E-Mail noch einmal geschickt.',
     resend: 'E-Mail erneut senden',
   },
@@ -97,6 +99,8 @@ export const auth = {
   account: {
     loadingTitle: 'Konto',
     title: 'Dein Konto',
+    unreachable:
+      'Dein Konto ist gerade nicht erreichbar. Prüfe deine Internetverbindung und versuche es noch einmal.',
     adminLink: 'Verwaltung',
     backToPlan: 'Zurück zu deinem Plan',
     backHome: 'Zur Startseite',
@@ -125,6 +129,10 @@ export const auth = {
       loadError: 'Deine Pläne ließen sich nicht laden.',
       empty: 'Noch kein Plan im Konto.',
       open: 'in diesem Browser geöffnet',
+      openAction: 'Öffnen',
+      openLabel: '{{name}} öffnen',
+      openError:
+        'Der Plan ließ sich nicht öffnen. Prüfe deine Internetverbindung und ob der Plan in diesem Browser schon im Konto gesichert ist.',
       updated: 'Geändert {{time}}',
       delete: 'Löschen…',
       deleteLabel: '{{name}} löschen',
@@ -137,7 +145,7 @@ export const auth = {
     data: {
       title: 'Deine Daten',
       intro:
-        'Lade alles herunter, was zu deinem Konto gespeichert ist: E-Mail-Adresse, Pläne mit Noten und aktive Anmeldungen.',
+        'Lade alles herunter, was zu deinem Konto gespeichert ist: E-Mail-Adresse, Pläne und aktive Anmeldungen. Noten sind lesbar, soweit dieses Gerät sie entschlüsseln kann; sonst stehen sie verschlüsselt in der Datei.',
       exportError: 'Der Download hat nicht geklappt. Bitte versuche es noch einmal.',
       exportFilename: 'studienplaner-daten.json',
       download: 'Daten herunterladen (JSON)',
@@ -163,6 +171,15 @@ export const auth = {
     manageAccount: 'Konto verwalten',
     calendar: 'Stundenplan-Kalender',
     signOut: 'Abmelden',
+    unreachable: 'Konto nicht erreichbar. Erneut versuchen',
+  },
+  signOut: {
+    unsavedTitle: 'Abmelden und nicht gesicherte Daten entfernen?',
+    unsavedText:
+      'In diesem Browser liegt etwas, das nicht in deinem Konto gespeichert ist: ein Plan, letzte Änderungen oder die Sicherung eines nicht lesbaren Plans. Beim Abmelden wird es hier endgültig entfernt. Exportiere es vorher, wenn du es behalten willst.',
+    unsavedConfirm: 'Trotzdem abmelden',
+    failedTitle: 'Abmelden fehlgeschlagen',
+    failedText: 'Du bist noch angemeldet, und dein Plan ist noch in diesem Browser.',
   },
   sync: {
     browserOnly: 'Nur in diesem Browser gespeichert',
@@ -190,7 +207,26 @@ export const auth = {
       discardTitle: 'Ohne die gespeicherten Noten weitermachen?',
       discardText:
         'Dein Plan wird ohne Noten und Zielschnitt geladen und so im Konto gespeichert. Die verschlüsselten Noten sind danach endgültig verloren.',
+      discardReplaces:
+        '„{{name}}“ in diesem Browser wird dabei durch den Plan aus dem Konto ersetzt, auch die Noten darin.',
       discardConfirm: 'Ohne Noten weiter',
+    },
+    foreignPlan: {
+      title: 'Plan eines anderen Kontos in diesem Browser',
+      text: 'In diesem Browser liegt noch ein Plan eines anderen Kontos, mit Änderungen, die dort nicht gespeichert sind. Melde dich ab und mit dem anderen Konto an, um sie zu sichern, oder entferne den Plan.',
+      discard: 'Plan entfernen…',
+      discardTitle: 'Plan des anderen Kontos entfernen?',
+      discardText:
+        'Die nicht gespeicherten Änderungen sind danach endgültig verloren. Was schon im anderen Konto gespeichert ist, bleibt dort.',
+      discardConfirm: 'Endgültig entfernen',
+    },
+    sessionEnded: {
+      text: 'Du bist nicht mehr angemeldet. Dieser Plan hat Änderungen, die noch nicht im Konto gespeichert sind. Melde dich wieder an, um sie zu sichern.',
+      remove: 'Aus diesem Browser entfernen…',
+      removeTitle: '„{{name}}“ aus diesem Browser entfernen?',
+      removeText:
+        'Die nicht gespeicherten Änderungen sind danach endgültig verloren. Der zuletzt gespeicherte Stand bleibt im Konto.',
+      removeConfirm: 'Entfernen',
     },
     choosePlan: {
       title: 'Welchen Plan möchtest du behalten?',

@@ -7,7 +7,7 @@ import { BrandMark } from '../components/brand-logo.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { ConfirmDialog } from '../components/ui/dialog.tsx'
 import { LoadingText, Spinner } from '../components/ui/spinner.tsx'
-import { useSignOut } from '../components/use-sign-out.ts'
+import { useSignOut } from '../components/use-sign-out.tsx'
 import i18n, { currentLocale } from '../i18n/index.ts'
 import { notificationApi, type PlanOverview, type PlanSummary, planApi } from '../lib/api.ts'
 import { appGradeKeyring } from '../lib/app-grade-keyring.ts'
@@ -772,7 +772,8 @@ export function UnsubscribePage() {
 export function AccountPage() {
   const { t } = useTranslation(['auth', 'common'])
   const navigate = useNavigate()
-  const { sync, state, user, sessionPending } = useAccountSync()
+  const account = useAccountSync()
+  const { sync, state, user, sessionPending } = account
   const store = useGuestStore()
   const { plan } = useGuestState()
   const [password, setPassword] = useState('')
@@ -780,9 +781,8 @@ export function AccountPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [exportError, setExportError] = useState(false)
   const [exporting, setExporting] = useState(false)
-  const [signingOut, setSigningOut] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const signOutAndReset = useSignOut()
+  const { signOut, busy: signingOut, element: signOutDialogs } = useSignOut(account)
 
   if (sessionPending) {
     return (
@@ -807,16 +807,6 @@ export function AccountPage() {
       setExportError(true)
     } finally {
       setExporting(false)
-    }
-  }
-
-  const signOut = async () => {
-    setSigningOut(true)
-    // Navigates to the start page, which unmounts this page; no need to reset the flag on success.
-    try {
-      await signOutAndReset()
-    } catch {
-      setSigningOut(false)
     }
   }
 
@@ -942,6 +932,7 @@ export function AccountPage() {
         destructive
         onConfirm={() => void deleteAccount()}
       />
+      {signOutDialogs}
     </AuthLayout>
   )
 }
