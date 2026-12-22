@@ -698,6 +698,46 @@ describe('changes that happen at the same time', () => {
     expect((await overview()).sources[0]?.selection.excludedSubjects).toEqual(['Rechnernetze'])
   })
 
+  it('lets calendars of single subjects follow courses that move to another subject', async () => {
+    const { request, overview, source } = await student('umziehen')
+    const added = await json<CalendarOverview>(await request('/sources', 'POST', { url: SECOND_LINK }))
+    const second = added.sources[1]
+    if (!second) throw new Error('no second link')
+    const add = (name: string, sources: string[], subjects: string[] | null) =>
+      request('/feeds', 'POST', { name, sources, subjects })
+    await add('Netze', [source.id], ['Rechnernetze'])
+    await add('Mix', [source.id, second.id], ['Rechnernetze', 'Compilerbau'])
+    await add('Andere', [second.id], ['Rechnernetze'])
+    const subjectsOf = async () => {
+      const { feeds } = await overview()
+      return Object.fromEntries(feeds.map((feed) => [feed.name, feed.subjects]))
+    }
+
+    const courses = [
+      ...new Set(source.events.flatMap((e) => (e.subject === 'Rechnernetze' ? [e.course] : []))),
+    ]
+    expect(courses.length).toBeGreaterThan(1)
+    const group = (moved: string[], subject: string) =>
+      request(`/sources/${source.id}/selection`, 'PUT', {
+        ...source.selection,
+        courseSubjects: Object.fromEntries(moved.map((course) => [course, subject])),
+      })
+
+    // One of its courses stays, so the subject does too.
+    expect((await group(courses.slice(1), 'Netze')).status).toBe(200)
+    expect((await subjectsOf()).Netze).toEqual(['Rechnernetze'])
+
+    expect((await group(courses, 'Netze')).status).toBe(200)
+    const after = await subjectsOf()
+    expect(after.Netze).toEqual(['Netze'])
+    expect(after.Mix).toEqual(['Netze', 'Compilerbau'])
+    expect(after.Andere).toEqual(['Rechnernetze'])
+    expect(after.Stundenplan).toBeNull()
+
+    await group([], '')
+    expect((await subjectsOf()).Netze).toEqual(['Rechnernetze'])
+  })
+
   it('applies only what a page changed when it says what it started from', async () => {
     const { request, overview, source, display } = await student('zwei-fenster')
     const base = source.selection
