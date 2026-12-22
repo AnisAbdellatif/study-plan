@@ -13,12 +13,17 @@ Internet ─443─► Caddy (TLS, the host's) ─► 127.0.0.1:8080 kamal-proxy 
 `.kamal/presets/behind-caddy/`, and `deploy.yml` to `config/deploy.yml`
 if the project has none yet.
 
-| File                  | Goes                                                                         |
-| --------------------- | ---------------------------------------------------------------------------- |
-| `deploy.yml`          | `config/deploy.yml`: the `proxy:` block is the preset; fill the placeholders |
-| `Caddyfile.host`      | the host's Caddyfile (or a file it imports)                                  |
-| `Caddyfile.container` | instead of the above, when Caddy runs in a container                         |
-| `kit.env`             | appended to `.kamal/kit.env` (the smoke test URL)                            |
+| File | Goes |
+|---|---|
+| `deploy.yml` | `config/deploy.yml`: the `proxy:` block is the preset; fill the placeholders |
+| `Caddyfile.host` | the host's Caddyfile (or a file it imports) |
+| `Caddyfile.container` | instead of the above, when Caddy runs in a container |
+| `kit.env` | appended to `.kamal/kit.env` (the smoke test URL) |
+
+The placeholders in `deploy.yml` are values of one deployment. To keep them
+out of the repository, read them with `ENV.fetch` as the `config/deploy.yml`
+of `kit init` does ([configuration.md](../../../docs/configuration.md#what-the-kamal-config-reads)),
+so each deployer's `kit setup` asks for them.
 
 ## Four things to get right
 
@@ -55,12 +60,12 @@ fixed ports behind Caddy directly.
 
 ## Versus the app behind Caddy directly
 
-|                            | Behind kamal-proxy (this preset) | Behind Caddy directly (rolling group)                  |
-| -------------------------- | -------------------------------- | ------------------------------------------------------ |
-| Web containers             | one, swapped by kamal-proxy      | two or more, replaced one at a time                    |
-| Load balancing, stickiness | kamal-proxy's (per host)         | Caddy's (`lb_policy`, `ip_hash`, active health checks) |
-| Proxy hops to the app      | two                              | one                                                    |
-| Moving parts               | fewer                            | more, but all in Caddy                                 |
+| | Behind kamal-proxy (this preset) | Behind Caddy directly (rolling group) |
+|---|---|---|
+| Web containers | one, swapped by kamal-proxy | two or more, replaced one at a time |
+| Load balancing, stickiness | kamal-proxy's (per host) | Caddy's (`lb_policy`, `ip_hash`, active health checks) |
+| Proxy hops to the app | two | one |
+| Moving parts | fewer | more, but all in Caddy |
 
 Take this preset unless you need Caddy's load balancing across several
 containers (visitor stickiness, a failover order between upstreams).
