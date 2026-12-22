@@ -1,6 +1,7 @@
 import {
   addTerms,
   areaChoiceStatuses,
+  type ChoiceArea,
   choiceAreas,
   choiceOptionCodes,
   countedCreditHalves,
@@ -56,6 +57,19 @@ const sameNotes = (a: readonly IssueText[], b: readonly IssueText[]): boolean =>
 /** Group info and candidates are small plain data, so comparing their JSON is cheap and exact. */
 const sameData = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
+const sameItems = (a: readonly unknown[], b: readonly unknown[]): boolean =>
+  a.length === b.length && a.every((item, i) => item === b[i])
+
+const sameChoice = (a: ChoiceArea, b: ChoiceArea | undefined): boolean =>
+  b !== undefined &&
+  a.area === b.area &&
+  a.chosenCredits === b.chosenCredits &&
+  a.placeholderCredits === b.placeholderCredits &&
+  sameItems(a.options, b.options) &&
+  sameItems(a.chosen, b.chosen) &&
+  sameItems(a.available, b.available) &&
+  sameItems(a.placeholders, b.placeholders)
+
 const sameEntry = (a: ColumnEntry, b: ColumnEntry | undefined): boolean => {
   if (!b || a.kind !== b.kind || a.index !== b.index) return false
   if (a.kind === 'module' && b.kind === 'module')
@@ -104,7 +118,14 @@ export function SemesterBoard({
     else elements.current.delete(id)
   }, [])
 
-  const choices = useMemo(() => choiceAreas(plan), [plan])
+  const previousChoices = useRef<readonly ChoiceArea[]>([])
+  const choices = useMemo(() => {
+    const next = choiceAreas(plan)
+    const previous = previousChoices.current
+    if (next.length !== previous.length || !next.every((choice, i) => sameChoice(choice, previous[i])))
+      previousChoices.current = next
+    return previousChoices.current
+  }, [plan])
   // Keyed by the two fields only, so the backlog column keeps its props while other parts of the plan change.
   const { areaChoices: planAreaChoices, chosenAreas } = plan
   const areaChoices = useMemo(
@@ -186,10 +207,11 @@ export function SemesterBoard({
     const backlog = resolve(plan.backlog).filter(
       (entry) => entry.kind === 'module' && !optionCodes.has(entry.module.code),
     )
-    const credits = backlog.reduce(
-      (sum, entry) => sum + (entry.kind === 'module' ? entry.module.credits : 0),
-      0,
-    )
+    const credits =
+      backlog.reduce(
+        (sum, entry) => sum + (entry.kind === 'module' ? (counted.get(entry.module.code) ?? 0) : 0),
+        0,
+      ) / 2
 
     const built: ColumnModel[] = [
       ...plan.semesters.map((semester, index) => {
@@ -243,12 +265,18 @@ export function SemesterBoard({
     [destinationKey],
   )
 
-  const scrollTo = (id: string | null, behavior: ScrollBehavior = 'smooth') =>
-    elements.current.get(id)?.scrollIntoView?.({ behavior, inline: 'start', block: 'nearest' })
+  const jumpTo = (id: string | null) => {
+    const column = elements.current.get(id)
+    column?.scrollIntoView?.({ behavior: 'smooth', inline: 'start', block: 'nearest' })
+    // The keyboard goes on in the column, not in the row of buttons.
+    column?.querySelector('h2')?.focus({ preventScroll: true })
+  }
 
   // On phones one column fills the screen; the chip of the column in view is highlighted while swiping.
   const [visibleId, setVisibleId] = useState<string | null | undefined>(undefined)
-  const columnKey = columns.map((column) => column.id ?? 'backlog').join('|')
+  // Another plan gets a fresh backlog column, without the search typed for the previous one.
+  const keyOf = (column: ColumnModel) => column.id ?? `backlog-${plan.id}`
+  const columnKey = columns.map(keyOf).join('|')
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-observe when columns are added, removed or reordered
   useEffect(() => {
     const root = scrollerRef.current
@@ -270,10 +298,11 @@ export function SemesterBoard({
   // Start with the current semester in view, which matters most on phones where one column fills the screen.
   const currentId = plan.semesters[currentIndex]?.id
   useEffect(() => {
-    if (!currentId) return
-    elements.current
-      .get(currentId)
-      ?.scrollIntoView?.({ behavior: 'instant', inline: 'start', block: 'nearest' })
+    const scroller = scrollerRef.current
+    const column = currentId ? elements.current.get(currentId) : undefined
+    if (!scroller || !column) return
+    // Sideways only: scrollIntoView would also scroll the page down past the summary above the board.
+    scroller.scrollLeft += column.getBoundingClientRect().left - scroller.getBoundingClientRect().left
   }, [currentId])
 
   return (
@@ -290,7 +319,7 @@ export function SemesterBoard({
               key={column.id ?? 'backlog'}
               type="button"
               aria-current={active ? 'true' : undefined}
-              onClick={() => scrollTo(column.id)}
+              onClick={() => jumpTo(column.id)}
               className={cn(
                 'h-9 shrink-0 rounded-full px-3.5 text-sm font-medium ring-1 ring-inset',
                 active
@@ -317,11 +346,11 @@ export function SemesterBoard({
       >
         {columns.map((column) => (
           <SemesterColumn
-            key={column.id ?? 'backlog'}
+            key={keyOf(column)}
             column={column}
             choices={column.id === null ? choices : undefined}
             areaChoices={column.id === null ? areaChoices : undefined}
-            passThreshold={plan.rules.passThreshold}
+            rules={plan.rules}
             creditLabel={plan.preset.creditLabel}
             showCode={plan.preset.codesAreOfficial ?? true}
             destinations={destinations}

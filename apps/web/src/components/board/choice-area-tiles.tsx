@@ -23,6 +23,7 @@ import type { Destination } from './module-card.tsx'
 interface Pick {
   status: AreaChoiceStatus
   picked: boolean
+  choose: (areaId: string | null) => void
 }
 
 interface TileProps {
@@ -67,7 +68,7 @@ function useProgressText(choice: ChoiceArea, label: string): string {
 function PickedBadge() {
   const { t } = useTranslation('board')
   return (
-    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] leading-none font-medium text-white">
+    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-indigo-600 px-1.5 py-0.5 text-[0.625rem] leading-none font-medium text-white">
       <Check aria-hidden className="size-3" />
       {t('areaChoice.picked')}
     </span>
@@ -79,7 +80,7 @@ function AreaHeading({ area, areas, picked }: { area: PresetArea; areas: Plan['a
   return (
     <h3 className="flex flex-wrap items-center gap-1.5 text-sm leading-snug font-medium">
       <span aria-hidden className={cn('size-2.5 shrink-0 rounded-full', tone.dot)} />
-      {area.name}
+      <span className="min-w-0 break-words hyphens-auto">{area.name}</span>
       {picked ? <PickedBadge /> : null}
     </h3>
   )
@@ -92,7 +93,6 @@ function ChoiceAreaTile({ choice, creditLabel, destinations, actions, areas, pic
   const { isDragging } = useDraggableAreaSlot(ref, choice.area.id)
   const progress = useProgressText(choice, creditLabel)
   const available = choice.available.length
-  const choose = (areaId: string | null) => pick && actions.onChooseArea(pick.status.choice.id, areaId)
 
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: keyboard users open the options from the tile menu
@@ -126,7 +126,7 @@ function ChoiceAreaTile({ choice, creditLabel, destinations, actions, areas, pic
                 area: choice.area.name,
                 choice: pick.status.choice.name,
               })}
-              onClick={() => choose(choice.area.id)}
+              onClick={() => pick.choose(choice.area.id)}
             >
               {t('areaChoice.pick')}
             </Button>
@@ -159,7 +159,7 @@ function ChoiceAreaTile({ choice, creditLabel, destinations, actions, areas, pic
             <MenuSeparator />
             <MenuItem onClick={() => actions.onBrowseArea(choice.area.id)}>{t('choices.browse')}</MenuItem>
             {pick ? (
-              <MenuItem onClick={() => choose(pick.picked ? null : choice.area.id)}>
+              <MenuItem onClick={() => pick.choose(pick.picked ? null : choice.area.id)}>
                 {pick.picked ? t('areaChoice.clear') : t('areaChoice.pickMenu')}
               </MenuItem>
             ) : null}
@@ -173,13 +173,11 @@ function ChoiceAreaTile({ choice, creditLabel, destinations, actions, areas, pic
 /** The picked area when all of its modules are compulsory, so there is nothing to choose or drag. */
 function PickedAreaTile({
   area,
-  status,
-  actions,
+  onClear,
   areas,
 }: {
   area: PresetArea
-  status: AreaChoiceStatus
-  actions: BoardActions
+  onClear: () => void
   areas: Plan['areas']
 }) {
   const { t } = useTranslation('board')
@@ -212,9 +210,7 @@ function PickedAreaTile({
             <EllipsisVertical aria-hidden className="size-4" />
           </MenuTrigger>
           <MenuContent>
-            <MenuItem onClick={() => actions.onChooseArea(status.choice.id, null)}>
-              {t('areaChoice.clear')}
-            </MenuItem>
+            <MenuItem onClick={onClear}>{t('areaChoice.clear')}</MenuItem>
           </MenuContent>
         </MenuRoot>
       </div>
@@ -235,15 +231,28 @@ interface GroupProps {
 function AreaChoiceGroup({ status, byArea, creditLabel, destinations, actions, areas }: GroupProps) {
   const { t } = useTranslation('board')
   const headingId = useId()
+  const headingRef = useRef<HTMLParagraphElement>(null)
   const { choice, chosenAreaId } = status
+  const choose = (areaId: string | null) => {
+    actions.onChooseArea(choice.id, areaId)
+    // Picking or clearing can remove the button or the whole tile that had the focus.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) headingRef.current?.focus()
+    })
+  }
   // Once picked, the other areas no longer apply, so only the picked one stays.
   const shown = chosenAreaId === null ? choice.areaIds : [chosenAreaId]
   return (
     <section aria-labelledby={headingId} className="mt-3">
-      <p id={headingId} className="px-0.5 text-xs font-medium text-zinc-600 dark:text-zinc-400">
+      <p
+        ref={headingRef}
+        id={headingId}
+        tabIndex={-1}
+        className="px-0.5 text-xs font-medium text-zinc-600 dark:text-zinc-400"
+      >
         {choice.name}
       </p>
-      <p className="px-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+      <p className="px-0.5 text-[0.6875rem] text-zinc-500 dark:text-zinc-400">
         {chosenAreaId === null ? t('areaChoice.hint') : t('areaChoice.pickedHint')}
       </p>
       <ul aria-labelledby={headingId} className="mt-1.5 flex flex-col gap-2">
@@ -259,13 +268,13 @@ function AreaChoiceGroup({ status, byArea, creditLabel, destinations, actions, a
                 destinations={destinations}
                 actions={actions}
                 areas={areas}
-                pick={{ status, picked }}
+                pick={{ status, picked, choose }}
               />
             )
           }
           const area = picked ? areas.find((item) => item.id === areaId) : undefined
           return area ? (
-            <PickedAreaTile key={areaId} area={area} status={status} actions={actions} areas={areas} />
+            <PickedAreaTile key={areaId} area={area} onClear={() => choose(null)} areas={areas} />
           ) : null
         })}
       </ul>
@@ -305,7 +314,7 @@ export function ChoiceAreaTiles({
       <p id={headingId} className="px-0.5 text-xs font-medium text-zinc-600 dark:text-zinc-400">
         {t('choices.title')}
       </p>
-      <p className="px-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">{t('choices.hint')}</p>
+      <p className="px-0.5 text-[0.6875rem] text-zinc-500 dark:text-zinc-400">{t('choices.hint')}</p>
       {standalone.length > 0 ? (
         <ul aria-labelledby={headingId} className="mt-1.5 flex flex-col gap-2">
           {standalone.map((choice) => (

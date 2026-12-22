@@ -1,4 +1,4 @@
-import { currentResult, type PlanModule } from '@study-plan/shared'
+import { currentResult, type GradeRules, type PlanModule } from '@study-plan/shared'
 import { CircleAlert, EllipsisVertical, Info, TriangleAlert } from 'lucide-react'
 import { memo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -19,6 +19,7 @@ import {
   MenuTrigger,
 } from '../ui/menu.tsx'
 import type { BoardActions } from './board-actions.ts'
+import { ReorderItems } from './reorder-items.tsx'
 import type { ModuleGroupInfo } from './semester-column.tsx'
 
 export interface Destination {
@@ -30,9 +31,11 @@ export interface ModuleCardProps {
   module: PlanModule
   columnId: string | null
   index: number
+  /** Position of the last card in the column. */
+  lastIndex: number
   /** True for an option of a choice area placed in a semester. */
   chosen?: boolean
-  passThreshold: number
+  rules: GradeRules
   creditLabel: string
   /** False when the preset's module codes are made up; they are then hidden. */
   showCode: boolean
@@ -51,10 +54,10 @@ export interface ModuleCardProps {
   selecting?: boolean
 }
 
-/** A module's current result as a solid badge; also used on shared plans that include grades. */
-export function ResultBadge({ module, passThreshold }: { module: PlanModule; passThreshold: number }) {
+/** A module's current result as a solid badge. */
+function ResultBadge({ module, rules }: { module: PlanModule; rules: GradeRules }) {
   const { t } = useTranslation('board')
-  const result = currentResult(module)
+  const result = currentResult(module, rules)
   // Solid badges: the cards are tinted by area now, so light result colours would blend into them.
   const base = 'rounded px-1.5 py-0.5 font-semibold tabular-nums shadow-sm'
   const passed = 'bg-emerald-700 text-white dark:bg-emerald-500 dark:text-emerald-950'
@@ -63,7 +66,7 @@ export function ResultBadge({ module, passThreshold }: { module: PlanModule; pas
   switch (result.kind) {
     case 'graded':
       return (
-        <span className={cn(base, result.grade <= passThreshold ? passed : failed)}>
+        <span className={cn(base, result.grade <= rules.passThreshold ? passed : failed)}>
           <span className="sr-only">{t('card.gradeSr')} </span>
           {formatGrade(result.grade)}
         </span>
@@ -82,8 +85,9 @@ export const ModuleCard = memo(function ModuleCard({
   module,
   columnId,
   index,
+  lastIndex,
   chosen = false,
-  passThreshold,
+  rules,
   creditLabel,
   showCode,
   destinations,
@@ -98,6 +102,8 @@ export const ModuleCard = memo(function ModuleCard({
   const { onMove, onGrade, onDetails } = actions
   const { t } = useTranslation('board')
   const ref = useRef<HTMLLIElement>(null)
+  // Withdrawing uses up no attempt, so it does not count here either.
+  const attempts = module.attempts.filter((attempt) => attempt.result !== 'withdrawn').length
   const { isDragging, closestEdge } = useDraggableModule(ref, { code: module.code, columnId, index })
 
   return (
@@ -154,7 +160,7 @@ export const ModuleCard = memo(function ModuleCard({
         <div className="min-w-0 flex-1">
           {group ? (
             // One of several options kept open for the same slot; the whole group counts once.
-            <p className="mb-1 inline-flex max-w-full items-center gap-1 rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] leading-tight font-medium text-white dark:bg-indigo-500">
+            <p className="mb-1 inline-flex max-w-full items-center gap-1 rounded bg-indigo-600 px-1.5 py-0.5 text-[0.625rem] leading-tight font-medium text-white dark:bg-indigo-500">
               <span className="truncate">
                 {t('card.group', {
                   size: group.size,
@@ -164,11 +170,11 @@ export const ModuleCard = memo(function ModuleCard({
               </span>
             </p>
           ) : null}
-          <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+          <p className="truncate text-[0.6875rem] text-zinc-500 dark:text-zinc-400">
             {showCode && !module.custom ? `${module.code} · ` : ''}
             {module.custom ? t('card.custom') : module.category}
           </p>
-          <h3 className="text-sm leading-snug font-medium">{module.name}</h3>
+          <h3 className="text-sm leading-snug font-medium break-words hyphens-auto">{module.name}</h3>
           <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-400">
             <span className="tabular-nums">
               {formatCredits(module.credits)} {creditLabel}
@@ -227,9 +233,9 @@ export const ModuleCard = memo(function ModuleCard({
               </span>
             ) : null}
             {module.retired ? <span>· {t('card.retired')}</span> : null}
-            <ResultBadge module={module} passThreshold={passThreshold} />
-            {module.attempts.length > 1 ? (
-              <span className="tabular-nums">{t('card.attempt', { number: module.attempts.length })}</span>
+            <ResultBadge module={module} rules={rules} />
+            {attempts > 1 ? (
+              <span className="tabular-nums">{t('card.attempt', { number: attempts })}</span>
             ) : null}
             {module.attempts.at(-1)?.result === 'registered' ? (
               <span className="rounded bg-white/80 px-1.5 py-0.5 dark:bg-zinc-950/50">
@@ -243,7 +249,7 @@ export const ModuleCard = memo(function ModuleCard({
             ) : null}
           </p>
           {notes.length > 0 ? (
-            <ul className="mt-1.5 space-y-0.5 text-[11px] leading-snug">
+            <ul className="mt-1.5 space-y-0.5 text-[0.6875rem] leading-snug">
               {notes.map((note) => (
                 <li
                   key={note.text}
@@ -318,6 +324,14 @@ export const ModuleCard = memo(function ModuleCard({
               {t(module.selfStudy ? 'card.selfStudyOff' : 'card.selfStudyOn')}
             </MenuItem>
             <MenuSeparator />
+            <ReorderItems
+              id={module.code}
+              name={module.name}
+              columnId={columnId}
+              index={index}
+              lastIndex={lastIndex}
+              onMove={onMove}
+            />
             <MenuGroup>
               <MenuGroupLabel>{t('card.moveTo')}</MenuGroupLabel>
               {destinations.map((destination) => (

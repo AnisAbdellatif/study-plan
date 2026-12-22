@@ -15,7 +15,7 @@ export type CustomModuleTarget = { mode: 'create' } | { mode: 'edit'; code: stri
 const OFFERINGS = ['winter', 'summer', 'both', 'irregular'] as const
 
 const inputClass =
-  'mt-1 h-10 w-full rounded-lg bg-white px-3 text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 aria-[invalid=true]:ring-red-500 dark:bg-zinc-950 dark:ring-zinc-700'
+  'mt-1 h-10 w-full rounded-lg bg-white px-3 text-base sm:text-sm ring-1 ring-zinc-300 ring-inset focus-visible:outline-2 focus-visible:outline-indigo-500 aria-[invalid=true]:ring-red-500 dark:bg-zinc-950 dark:ring-zinc-700'
 const errorClass = 'mt-1 text-xs font-medium text-red-700 dark:text-red-400'
 const hintClass = 'mt-1 text-xs text-zinc-600 dark:text-zinc-400'
 
@@ -64,7 +64,11 @@ function CustomModuleForm({ plan, target, onSave, onCancel }: FormProps) {
     event.preventDefault()
     setShowErrors(true)
     setSaveError(false)
-    if (nameMissing || creditsInvalid) return
+    if (nameMissing || creditsInvalid) {
+      // The field reads out its error through aria-describedby once it has the focus.
+      document.getElementById(nameMissing ? ids.name : ids.credits)?.focus()
+      return
+    }
     try {
       onSave({
         name: name.trim(),
@@ -96,7 +100,7 @@ function CustomModuleForm({ plan, target, onSave, onCancel }: FormProps) {
         className={inputClass}
       />
       {showErrors && nameMissing ? (
-        <p id={ids.nameError} className={errorClass}>
+        <p id={ids.nameError} role="alert" className={errorClass}>
           {t('customModule.nameRequired')}
         </p>
       ) : null}
@@ -117,7 +121,7 @@ function CustomModuleForm({ plan, target, onSave, onCancel }: FormProps) {
         className={inputClass}
       />
       {showErrors && creditsInvalid ? (
-        <p id={ids.creditsError} className={errorClass}>
+        <p id={ids.creditsError} role="alert" className={errorClass}>
           {t('customModule.creditsInvalid')}
         </p>
       ) : null}

@@ -1,5 +1,6 @@
 import {
   dependentModules,
+  isAlternativePrerequisite,
   type ModuleDetails,
   type Plan,
   type PlanModule,
@@ -190,7 +191,9 @@ function RequirementsSection({
       .map((code) => names.get(code) ?? code)
       .join(t('details.or')),
   )
-  const requiredFor = dependentModules(plan, module.code).map((other) => other.name)
+  const dependents = dependentModules(plan, module.code)
+  const optionFor = dependents.filter((other) => isAlternativePrerequisite(other, module.code))
+  const requiredFor = dependents.filter((other) => !optionFor.includes(other))
   const text = (value: string) => <span className="whitespace-pre-line">{tidyCatalogText(value)}</span>
 
   const rows: Row[] = [
@@ -217,7 +220,12 @@ function RequirementsSection({
     requiredFor.length > 0 && {
       key: 'requiredFor',
       label: t('details.requiredFor'),
-      value: <TextList items={requiredFor} />,
+      value: <TextList items={requiredFor.map((other) => other.name)} />,
+    },
+    optionFor.length > 0 && {
+      key: 'optionFor',
+      label: t('details.optionFor'),
+      value: <TextList items={optionFor.map((other) => other.name)} />,
     },
   ].filter(present)
   return <Section title={t('details.requirements')} rows={rows} />

@@ -33,17 +33,23 @@ export function PresetDiffList({ diff }: { diff: PresetDiff }) {
         <section>
           <h3>{t('presetDiff.changed', { number: diff.changed.length })}</h3>
           <ul>
-            {diff.changed.map((change) => (
-              <li key={change.code}>
-                {change.name}
-                {change.fields.length > 0
-                  ? `: ${change.fields.map((field) => t(`presetDiff.fields.${field}`)).join(', ')}`
-                  : ''}
-                {change.resultCleared ? (
-                  <span className="text-amber-700 dark:text-amber-400"> {t('presetDiff.resultCleared')}</span>
-                ) : null}
-              </li>
-            ))}
+            {diff.changed.map((change) => {
+              const fields = [...change.fields, ...(change.otherFields ?? [])]
+              return (
+                <li key={change.code}>
+                  {change.name}
+                  {fields.length > 0
+                    ? `: ${fields.map((field) => t(`presetDiff.fields.${field}`)).join(', ')}`
+                    : ''}
+                  {change.resultCleared ? (
+                    <span className="text-amber-700 dark:text-amber-400">
+                      {' '}
+                      {t('presetDiff.resultCleared')}
+                    </span>
+                  ) : null}
+                </li>
+              )
+            })}
           </ul>
         </section>
       ) : null}
