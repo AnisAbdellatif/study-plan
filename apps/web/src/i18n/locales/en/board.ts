@@ -539,7 +539,7 @@ export const board = {
     afterLastSemester: 'According to your plan, you reach {{credits}} only after the last semester.',
     atStartOf:
       'According to your plan, you reach {{credits}} at the start of semester {{number}} ({{term}}).',
-    plannedIn: "It's planned for semester {{number}} ({{term}}).",
+    plannedIn: 'Planned for semester {{number}} ({{term}}).',
     alsoNeeded: 'Also required: {{list}}.',
     or: ' or ',
   },
