@@ -15,15 +15,17 @@ import {
   mixedFeedEvents,
   withSubjectColors,
 } from '@study-plan/shared'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 import { renderCalendar } from '../calendar/ics.ts'
+import { applyChange } from '../calendar/merge.ts'
 import { decryptSourceUrl, encryptSourceUrl, feedToken, isFeedToken } from '../calendar/secrets.ts'
 import { fetchSourceCalendar, parseSourceUrl } from '../calendar/source.ts'
 import {
   type CalendarDependencies,
   claimSource,
+  keepSubjects,
   MANUAL_REFRESH_MS,
   readDisplay,
   readSelection,
@@ -54,6 +56,10 @@ const updateFeedBody = z.object({
   subjects: feedSubjects.optional(),
 })
 
+/** `base` is what the page started from; with it only the student's own change is applied to the stored settings. */
+const selectionBody = calendarSelectionSchema.extend({ base: calendarSelectionSchema.optional() })
+const displayBody = calendarDisplaySchema.extend({ base: calendarDisplaySchema.optional() })
+
 const DEFAULT_FEED_NAMES = { de: 'Stundenplan', en: 'Timetable' }
 const FEED_LABELS = {
   de: { cancelled: 'Entfällt', description: 'Aus Stud.IP, ausgewählt auf study-plan.de' },
@@ -64,7 +70,7 @@ type FeedRow = typeof calendarFeed.$inferSelect
 type SourceRow = typeof calendarSource.$inferSelect
 
 /** Raise when the rendered file changes for the same data, so cached feeds are sent again. */
-const FEED_FORMAT = 1
+const FEED_FORMAT = 2
 
 /** Feeds live under the calendar page's path: /calendar/<feed id>/<token>.ics. */
 export const CALENDAR_FEED_PATH = '/calendar'
@@ -88,6 +94,26 @@ const sourcesOf = (db: Database, userId: string) =>
     .from(calendarSource)
     .where(eq(calendarSource.userId, userId))
     .orderBy(asc(calendarSource.createdAt), asc(calendarSource.id))
+
+/** The ids and links of a student, without the dates. */
+const linksOf = (db: Database, userId: string) =>
+  db
+    .select({ id: calendarSource.id, encryptedUrl: calendarSource.encryptedUrl })
+    .from(calendarSource)
+    .where(eq(calendarSource.userId, userId))
+
+/**
+ * Locks the student's calendar until the transaction ends, before any of its links. Requests that change links or
+ * feeds take turns this way, so what one has checked still holds when it writes. False when there is no calendar.
+ */
+const lockCalendar = async (tx: Database, userId: string): Promise<boolean> => {
+  const rows = await tx
+    .select({ userId: calendar.userId })
+    .from(calendar)
+    .where(eq(calendar.userId, userId))
+    .for('update')
+  return rows.length > 0
+}
 
 const feedsOf = (db: Database, userId: string) =>
   db
@@ -144,14 +170,11 @@ export function calendarRoutes(dependencies: CalendarDependencies) {
   // Every link check fetches Stud.IP, so a student cannot make the server hammer it.
   const linkChecks = createRateLimiter({ limit: 10, windowMs: 10 * 60_000 })
 
-  const ownSource = async (userId: string, sourceId: string) => {
-    if (!z.uuid().safeParse(sourceId).success) return null
-    const [row] = await db
-      .select()
-      .from(calendarSource)
-      .where(and(eq(calendarSource.id, sourceId), eq(calendarSource.userId, userId)))
-    return row ?? null
-  }
+  /** Matches one of the student's links; nothing for an id that is none. */
+  const isOwnSource = (userId: string, sourceId: string) =>
+    z.uuid().safeParse(sourceId).success
+      ? and(eq(calendarSource.id, sourceId), eq(calendarSource.userId, userId))
+      : sql`false`
 
   const ownFeed = async (userId: string, feedId: string) => {
     if (!z.uuid().safeParse(feedId).success) return null
@@ -163,14 +186,16 @@ export function calendarRoutes(dependencies: CalendarDependencies) {
   }
 
   /** Whether every id names one of the student's links. */
-  const ownSources = async (userId: string, ids: readonly string[]) => {
-    const rows = await db
-      .select({ id: calendarSource.id })
-      .from(calendarSource)
-      .where(eq(calendarSource.userId, userId))
-    const own = new Set(rows.map((source) => source.id))
+  const ownSources = async (tx: Database, userId: string, ids: readonly string[]) => {
+    const own = new Set((await linksOf(tx, userId)).map((source) => source.id))
     return ids.every((id) => own.has(id))
   }
+
+  /** Whether the student already has this address, apart from the link `except`. */
+  const isDuplicate = async (tx: Database, userId: string, url: string, except?: string) =>
+    (await linksOf(tx, userId)).some(
+      (source) => source.id !== except && decryptSourceUrl(config.authSecret, source.encryptedUrl) === url,
+    )
 
   type LinkCheck =
     | { ok: true; url: string; host: string; events: CalendarEvent[] }
@@ -188,11 +213,9 @@ export function calendarRoutes(dependencies: CalendarDependencies) {
   ): Promise<LinkCheck> => {
     const parsed = parseSourceUrl(input, config.calendar.sourceHosts)
     if (!parsed.ok) return { ok: false, response: c.json({ error: parsed.error }, 400) }
-    const duplicate = (await sourcesOf(db, userId)).some(
-      (source) =>
-        source.id !== except && decryptSourceUrl(config.authSecret, source.encryptedUrl) === parsed.url,
-    )
-    if (duplicate) return { ok: false, response: c.json({ error: 'duplicate' }, 409) }
+    if (await isDuplicate(db, userId, parsed.url, except)) {
+      return { ok: false, response: c.json({ error: 'duplicate' }, 409) }
+    }
     if (!linkChecks.allow(userId)) {
       return { ok: false, response: c.json({ error: 'too_many_requests' }, 429) }
     }
@@ -210,50 +233,52 @@ export function calendarRoutes(dependencies: CalendarDependencies) {
     const body = sourceBody.safeParse(await readJson(c.req.raw))
     if (!body.success) return c.json({ error: 'invalid_request' }, 400)
     const userId = c.get('user').id
-    if ((await sourcesOf(db, userId)).length >= MAX_CALENDAR_SOURCES) {
-      return c.json({ error: 'source_limit', limit: MAX_CALENDAR_SOURCES }, 409)
-    }
+    const limitReached = () => c.json({ error: 'source_limit', limit: MAX_CALENDAR_SOURCES }, 409)
+    if ((await linksOf(db, userId)).length >= MAX_CALENDAR_SOURCES) return limitReached()
     const link = await checkLink(c, userId, body.data.url)
     if (!link.ok) return link.response
 
     const now = new Date()
-    await db
-      .insert(calendar)
-      .values({ userId, settings: calendarDisplaySchema.parse({}) })
-      .onConflictDoNothing()
     const label = body.data.label || null
-    const [created] = await db
-      .insert(calendarSource)
-      .values({
-        userId,
-        encryptedUrl: encryptSourceUrl(config.authSecret, link.url),
-        host: link.host,
-        label,
-        status: 'ok',
-        lastFetchedAt: now,
-        lastSuccessAt: now,
-        events: link.events,
-        selection: withSubjectColors(calendarSelectionSchema.parse({}), calendarSubjects(link.events)),
-      })
-      .returning({ id: calendarSource.id })
-    if (!created) throw new Error('source insert returned nothing')
-    // Two requests at once could both pass the limit check; the later one goes again.
-    const sources = await sourcesOf(db, userId)
-    if (sources.length > MAX_CALENDAR_SOURCES && sources.at(-1)?.id === created.id) {
-      await db.delete(calendarSource).where(eq(calendarSource.id, created.id))
-      return c.json({ error: 'source_limit', limit: MAX_CALENDAR_SOURCES }, 409)
-    }
-    // Each link gets a calendar of its own; calendars that mix links are the student's to make.
-    if ((await db.$count(calendarFeed, eq(calendarFeed.userId, userId))) < MAX_FEEDS) {
-      const [owner] = await db.select({ locale: user.locale }).from(user).where(eq(user.id, userId))
-      const base = DEFAULT_FEED_NAMES[owner?.locale === 'en' ? 'en' : 'de']
-      await db.insert(calendarFeed).values({
-        userId,
-        name: label ?? (sources.length === 1 ? base : `${base} ${sources.length}`),
-        sourceIds: [created.id],
-        subjects: null,
-      })
-    }
+    const problem = await db.transaction(async (tx) => {
+      // Creates the calendar or locks it like lockCalendar; both checks above are repeated under the lock.
+      await tx
+        .insert(calendar)
+        .values({ userId, settings: calendarDisplaySchema.parse({}) })
+        .onConflictDoUpdate({ target: calendar.userId, set: { updatedAt: now } })
+      const count = (await linksOf(tx, userId)).length
+      if (count >= MAX_CALENDAR_SOURCES) return 'source_limit'
+      if (await isDuplicate(tx, userId, link.url)) return 'duplicate'
+      const [created] = await tx
+        .insert(calendarSource)
+        .values({
+          userId,
+          encryptedUrl: encryptSourceUrl(config.authSecret, link.url),
+          host: link.host,
+          label,
+          status: 'ok',
+          lastFetchedAt: now,
+          lastSuccessAt: now,
+          events: link.events,
+          selection: withSubjectColors(calendarSelectionSchema.parse({}), calendarSubjects(link.events)),
+        })
+        .returning({ id: calendarSource.id })
+      if (!created) throw new Error('source insert returned nothing')
+      // Each link gets a calendar of its own; calendars that mix links are the student's to make.
+      if ((await tx.$count(calendarFeed, eq(calendarFeed.userId, userId))) < MAX_FEEDS) {
+        const [owner] = await tx.select({ locale: user.locale }).from(user).where(eq(user.id, userId))
+        const base = DEFAULT_FEED_NAMES[owner?.locale === 'en' ? 'en' : 'de']
+        await tx.insert(calendarFeed).values({
+          userId,
+          name: label ?? (count === 0 ? base : `${base} ${count + 1}`),
+          sourceIds: [created.id],
+          subjects: null,
+        })
+      }
+      return null
+    })
+    if (problem === 'source_limit') return limitReached()
+    if (problem) return c.json({ error: problem }, 409)
     return c.json(await overview(db, config, userId), 201)
   })
 
@@ -262,117 +287,170 @@ export function calendarRoutes(dependencies: CalendarDependencies) {
     const body = sourceBody.safeParse(await readJson(c.req.raw))
     if (!body.success) return c.json({ error: 'invalid_request' }, 400)
     const userId = c.get('user').id
-    const source = await ownSource(userId, c.req.param('id'))
-    if (!source) return c.json({ error: 'not_found' }, 404)
-    const link = await checkLink(c, userId, body.data.url, source.id)
+    const id = c.req.param('id')
+    if (!(await db.$count(calendarSource, isOwnSource(userId, id))))
+      return c.json({ error: 'not_found' }, 404)
+    const link = await checkLink(c, userId, body.data.url, id)
     if (!link.ok) return link.response
     const now = new Date()
-    const chosen = readSelection(source.selection)
-    await db
-      .update(calendarSource)
-      .set({
-        encryptedUrl: encryptSourceUrl(config.authSecret, link.url),
-        host: link.host,
-        label: body.data.label || null,
-        status: 'ok',
-        lastError: null,
-        failures: 0,
-        lastFetchedAt: now,
-        // Another link may be another calendar: nothing to compare with on its next fetch.
-        lastSuccessAt: now,
-        events: link.events,
-        selection: withSubjectColors(chosen, calendarSubjects(groupedEvents(link.events, chosen))),
-        updatedAt: now,
-      })
-      .where(eq(calendarSource.id, source.id))
+    const outcome = await db.transaction(async (tx) => {
+      await lockCalendar(tx, userId)
+      // Read again: the fetch took a while, and the student may have changed their choices or removed the link.
+      const [source] = await tx
+        .select({ selection: calendarSource.selection, events: calendarSource.events })
+        .from(calendarSource)
+        .where(isOwnSource(userId, id))
+        .for('update')
+      if (!source) return 'not_found'
+      if (await isDuplicate(tx, userId, link.url, id)) return 'duplicate'
+      const chosen = readSelection(source.selection)
+      const events = keepSubjects(source.events, link.events)
+      await tx
+        .update(calendarSource)
+        .set({
+          encryptedUrl: encryptSourceUrl(config.authSecret, link.url),
+          host: link.host,
+          label: body.data.label || null,
+          status: 'ok',
+          lastError: null,
+          failures: 0,
+          lastFetchedAt: now,
+          // Another link may be another calendar: nothing to compare with on its next fetch.
+          lastSuccessAt: now,
+          events,
+          selection: withSubjectColors(chosen, calendarSubjects(groupedEvents(events, chosen))),
+          updatedAt: now,
+        })
+        .where(eq(calendarSource.id, id))
+      return 'replaced'
+    })
+    if (outcome === 'not_found') return c.json({ error: outcome }, 404)
+    if (outcome === 'duplicate') return c.json({ error: outcome }, 409)
     return c.json(await overview(db, config, userId))
   })
 
   /** The student's choices, short names and colours for one link's subjects and dates. */
   routes.put('/sources/:id/selection', async (c) => {
-    const body = calendarSelectionSchema.safeParse(await readJson(c.req.raw))
+    const body = selectionBody.safeParse(await readJson(c.req.raw))
     if (!body.success) return c.json({ error: 'invalid_request' }, 400)
-    const source = await ownSource(c.get('user').id, c.req.param('id'))
-    if (!source) return c.json({ error: 'not_found' }, 404)
-    // A subject made by moving a course gets a colour like any other.
-    const selection = withSubjectColors(body.data, calendarSubjects(groupedEvents(source.events, body.data)))
-    await db
-      .update(calendarSource)
-      .set({ selection, updatedAt: new Date() })
-      .where(eq(calendarSource.id, source.id))
-    return c.json(selection)
+    const { base, ...next } = body.data
+    const own = isOwnSource(c.get('user').id, c.req.param('id'))
+    return db.transaction(async (tx) => {
+      const [source] = await tx
+        .select({ selection: calendarSource.selection, events: calendarSource.events })
+        .from(calendarSource)
+        .where(own)
+        .for('update')
+      if (!source) return c.json({ error: 'not_found' }, 404)
+      // Both sides are within the limits, but together they may not be.
+      const chosen = calendarSelectionSchema.safeParse(
+        base ? applyChange(readSelection(source.selection), base, next) : next,
+      )
+      if (!chosen.success) return c.json({ error: 'invalid_request' }, 400)
+      // A subject made by moving a course gets a colour like any other.
+      const selection = withSubjectColors(
+        chosen.data,
+        calendarSubjects(groupedEvents(source.events, chosen.data)),
+      )
+      await tx.update(calendarSource).set({ selection, updatedAt: new Date() }).where(own)
+      return c.json(selection)
+    })
   })
 
   /**
    * Removes a link and its dates. Feeds of only this link go too; mixed ones keep their other links. Removing the
-   * last link removes the settings and every feed: subscribed calendars stop receiving dates.
+   * last link removes the settings and every feed: subscribed calendars stop receiving dates. The change list keeps
+   * only what the other links reported.
    */
   routes.delete('/sources/:id', async (c) => {
     const userId = c.get('user').id
-    const source = await ownSource(userId, c.req.param('id'))
-    if (!source) return c.json({ error: 'not_found' }, 404)
-    await db.delete(calendarSource).where(eq(calendarSource.id, source.id))
-    if ((await sourcesOf(db, userId)).length === 0) {
-      await db.delete(calendar).where(eq(calendar.userId, userId))
-      return c.json(await overview(db, config, userId))
-    }
-    for (const feed of await feedsOf(db, userId)) {
-      if (!feed.sourceIds.includes(source.id)) continue
-      const rest = feed.sourceIds.filter((id) => id !== source.id)
-      if (rest.length === 0) await db.delete(calendarFeed).where(eq(calendarFeed.id, feed.id))
-      else await db.update(calendarFeed).set({ sourceIds: rest }).where(eq(calendarFeed.id, feed.id))
-    }
-    await db.update(calendar).set({ updatedAt: new Date() }).where(eq(calendar.userId, userId))
+    const removed = await db.transaction(async (tx) => {
+      const [account] = await tx
+        .select({ changes: calendar.changes })
+        .from(calendar)
+        .where(eq(calendar.userId, userId))
+        .for('update')
+      const [source] = await tx
+        .delete(calendarSource)
+        .where(isOwnSource(userId, c.req.param('id')))
+        .returning({ id: calendarSource.id })
+      if (!account || !source) return false
+      const left = new Set((await linksOf(tx, userId)).map(({ id }) => id))
+      if (left.size === 0) {
+        await tx.delete(calendar).where(eq(calendar.userId, userId))
+        return true
+      }
+      const own = eq(calendarFeed.userId, userId)
+      await tx
+        .update(calendarFeed)
+        .set({ sourceIds: sql`${calendarFeed.sourceIds} - ${source.id}::text` })
+        .where(own)
+      await tx.delete(calendarFeed).where(and(own, sql`${calendarFeed.sourceIds} = '[]'::jsonb`))
+      const changes = account.changes.filter(({ sourceId }) => sourceId !== undefined && left.has(sourceId))
+      await tx.update(calendar).set({ changes, updatedAt: new Date() }).where(eq(calendar.userId, userId))
+      return true
+    })
+    if (!removed) return c.json({ error: 'not_found' }, 404)
     return c.json(await overview(db, config, userId))
   })
 
   /** Fetches every link again that wasn't fetched in the last minute. */
   routes.post('/refresh', async (c) => {
     const userId = c.get('user').id
-    const sources = await sourcesOf(db, userId)
+    const sources = await linksOf(db, userId)
     if (sources.length === 0) return c.json({ error: 'not_found' }, 404)
-    let refreshed = 0
-    for (const source of sources) {
-      const row = await claimSource(db, source.id, MANUAL_REFRESH_MS)
-      if (!row) continue
-      await refreshSource(dependencies, row)
-      refreshed++
-    }
-    if (refreshed === 0) return c.json({ error: 'too_soon' }, 429)
+    // All at once: one after the other, slow links would add up beyond the proxy's response timeout.
+    const refreshed = await Promise.all(
+      sources.map(async (source) => {
+        const row = await claimSource(db, source.id, MANUAL_REFRESH_MS)
+        if (row) await refreshSource(dependencies, row)
+        return row !== null
+      }),
+    )
+    if (!refreshed.includes(true)) return c.json({ error: 'too_soon' }, 429)
     return c.json(await overview(db, config, userId))
   })
 
   /** How dates look in every feed, and change alerts. */
   routes.put('/display', async (c) => {
-    const body = calendarDisplaySchema.safeParse(await readJson(c.req.raw))
+    const body = displayBody.safeParse(await readJson(c.req.raw))
     if (!body.success) return c.json({ error: 'invalid_request' }, 400)
-    const [updated] = await db
-      .update(calendar)
-      .set({ settings: body.data, updatedAt: new Date() })
-      .where(eq(calendar.userId, c.get('user').id))
-      .returning({ settings: calendar.settings })
-    if (!updated) return c.json({ error: 'not_found' }, 404)
-    return c.json(updated.settings)
+    const { base, ...next } = body.data
+    const own = eq(calendar.userId, c.get('user').id)
+    return db.transaction(async (tx) => {
+      const [account] = await tx
+        .select({ settings: calendar.settings })
+        .from(calendar)
+        .where(own)
+        .for('update')
+      if (!account) return c.json({ error: 'not_found' }, 404)
+      const settings = base ? applyChange(readDisplay(account.settings), base, next) : next
+      await tx.update(calendar).set({ settings, updatedAt: new Date() }).where(own)
+      return c.json(settings)
+    })
   })
 
   routes.post('/feeds', async (c) => {
     const body = createFeedBody.safeParse(await readJson(c.req.raw))
     if (!body.success) return c.json({ error: 'invalid_request' }, 400)
     const userId = c.get('user').id
-    if (!(await ownSources(userId, body.data.sources))) return c.json({ error: 'invalid_request' }, 400)
-    const count = await db.$count(calendarFeed, eq(calendarFeed.userId, userId))
-    if (count >= MAX_FEEDS) return c.json({ error: 'feed_limit', limit: MAX_FEEDS }, 409)
-    const [feed] = await db
-      .insert(calendarFeed)
-      .values({
-        userId,
-        name: body.data.name,
-        sourceIds: [...new Set(body.data.sources)],
-        subjects: body.data.subjects,
-      })
-      .returning()
-    if (!feed) throw new Error('feed insert returned nothing')
-    return c.json(feedView(config, feed), 201)
+    return db.transaction(async (tx) => {
+      await lockCalendar(tx, userId)
+      if (!(await ownSources(tx, userId, body.data.sources))) return c.json({ error: 'invalid_request' }, 400)
+      const count = await tx.$count(calendarFeed, eq(calendarFeed.userId, userId))
+      if (count >= MAX_FEEDS) return c.json({ error: 'feed_limit', limit: MAX_FEEDS }, 409)
+      const [feed] = await tx
+        .insert(calendarFeed)
+        .values({
+          userId,
+          name: body.data.name,
+          sourceIds: [...new Set(body.data.sources)],
+          subjects: body.data.subjects,
+        })
+        .returning()
+      if (!feed) throw new Error('feed insert returned nothing')
+      return c.json(feedView(config, feed), 201)
+    })
   })
 
   routes.patch('/feeds/:id', async (c) => {
@@ -381,19 +459,22 @@ export function calendarRoutes(dependencies: CalendarDependencies) {
     const userId = c.get('user').id
     const feed = await ownFeed(userId, c.req.param('id'))
     if (!feed) return c.json({ error: 'not_found' }, 404)
-    if (body.data.sources && !(await ownSources(userId, body.data.sources))) {
-      return c.json({ error: 'invalid_request' }, 400)
-    }
-    const [updated] = await db
-      .update(calendarFeed)
-      .set({
-        ...(body.data.name !== undefined ? { name: body.data.name } : {}),
-        ...(body.data.sources !== undefined ? { sourceIds: [...new Set(body.data.sources)] } : {}),
-        ...(body.data.subjects !== undefined ? { subjects: body.data.subjects } : {}),
-      })
-      .where(eq(calendarFeed.id, feed.id))
-      .returning()
-    return c.json(feedView(config, updated ?? feed))
+    return db.transaction(async (tx) => {
+      await lockCalendar(tx, userId)
+      if (body.data.sources && !(await ownSources(tx, userId, body.data.sources))) {
+        return c.json({ error: 'invalid_request' }, 400)
+      }
+      const [updated] = await tx
+        .update(calendarFeed)
+        .set({
+          ...(body.data.name !== undefined ? { name: body.data.name } : {}),
+          ...(body.data.sources !== undefined ? { sourceIds: [...new Set(body.data.sources)] } : {}),
+          ...(body.data.subjects !== undefined ? { subjects: body.data.subjects } : {}),
+        })
+        .where(eq(calendarFeed.id, feed.id))
+        .returning()
+      return updated ? c.json(feedView(config, updated)) : c.json({ error: 'not_found' }, 404)
+    })
   })
 
   /** A new URL for the feed; calendars subscribed to the old one stop receiving dates. */
@@ -402,10 +483,10 @@ export function calendarRoutes(dependencies: CalendarDependencies) {
     if (!feed) return c.json({ error: 'not_found' }, 404)
     const [updated] = await db
       .update(calendarFeed)
-      .set({ tokenVersion: feed.tokenVersion + 1 })
+      .set({ tokenVersion: sql`${calendarFeed.tokenVersion} + 1` })
       .where(eq(calendarFeed.id, feed.id))
       .returning()
-    return c.json(feedView(config, updated ?? feed))
+    return updated ? c.json(feedView(config, updated)) : c.json({ error: 'not_found' }, 404)
   })
 
   routes.delete('/feeds/:id', async (c) => {
@@ -426,14 +507,11 @@ export async function unsubscribeCalendarAlerts(
 ): Promise<boolean> {
   const userId = verifyUnsubscribeToken(config.authSecret, token, 'calendar')
   if (!userId) return false
-  const [account] = await db
-    .select({ settings: calendar.settings })
-    .from(calendar)
+  // Only this one setting is written, so a change saved at the same moment stays.
+  await db
+    .update(calendar)
+    .set({ settings: sql`${calendar.settings} || '{"changeAlerts": false}'::jsonb`, updatedAt: new Date() })
     .where(eq(calendar.userId, userId))
-  if (account) {
-    const settings: CalendarDisplay = { ...readDisplay(account.settings), changeAlerts: false }
-    await db.update(calendar).set({ settings, updatedAt: new Date() }).where(eq(calendar.userId, userId))
-  }
   return true
 }
 
@@ -462,9 +540,16 @@ export function calendarFeedRoutes(db: Database, config: Config) {
     if (!row || !isFeedToken(config.authSecret, row.feed.id, row.feed.tokenVersion, token)) return notFound()
 
     // The ETag comes from everything the file is made of, so a poll that changes nothing skips loading the dates.
-    const stamps = row.feed.sourceIds.length
+    // Times of writing are left out: every sync writes, mostly the same dates. They still set the file's DTSTAMP,
+    // hence the weak ETag.
+    const { changeAlerts: _, ...display } = readDisplay(row.account.settings)
+    const contents = row.feed.sourceIds.length
       ? await db
-          .select({ id: calendarSource.id, updatedAt: calendarSource.updatedAt })
+          .select({
+            id: calendarSource.id,
+            events: sql<string>`md5(${calendarSource.events}::text)`,
+            selection: sql<string>`md5(${calendarSource.selection}::text)`,
+          })
           .from(calendarSource)
           .where(
             and(
@@ -474,7 +559,7 @@ export function calendarFeedRoutes(db: Database, config: Config) {
           )
           .orderBy(asc(calendarSource.id))
       : []
-    const etag = `"${createHash('sha256')
+    const etag = `W/"${createHash('sha256')
       .update(
         JSON.stringify([
           FEED_FORMAT,
@@ -484,9 +569,9 @@ export function calendarFeedRoutes(db: Database, config: Config) {
           row.feed.sourceIds,
           row.feed.subjects,
           row.locale,
-          row.account.updatedAt.getTime(),
+          display,
           config.calendar.refreshMinutes,
-          stamps.map((source) => [source.id, source.updatedAt.getTime()]),
+          contents,
         ]),
       )
       .digest('base64url')
@@ -522,6 +607,7 @@ export function calendarFeedRoutes(db: Database, config: Config) {
           summary: eventTitle(event, settings, labels),
           start: event.start,
           end: event.end,
+          allDay: event.start !== event.end && event.slot.endsWith('|00:00|00:00'),
           location: event.location,
           description: [event.course, event.description].filter(Boolean).join('\n\n'),
           color: calendarColor(settings.subjects[event.subject]?.color)?.name,
