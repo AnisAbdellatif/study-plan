@@ -148,6 +148,54 @@ describe('admin roles in the dashboard', () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ unlimitedChat: true })
   })
 
+  it('offers another try when the lists cannot be loaded', async () => {
+    const fetchMock = mockApi('superadmin', 'chef@example.org')
+    const api = fetchMock.getMockImplementation()
+    let online = false
+    fetchMock.mockImplementation(async (input, init) =>
+      !online && String(input).startsWith('/api/admin/users?')
+        ? respond({ error: 'internal' }, 500)
+        : (api?.(input, init) ?? respond({}, 404)),
+    )
+    const user = renderAdmin()
+
+    const accounts = await screen.findByRole('region', { name: 'Konten' })
+    const team = await screen.findByRole('region', { name: 'Admins' })
+    expect(await within(accounts).findByRole('alert')).toBeInTheDocument()
+    expect(await within(team).findByRole('alert')).toBeInTheDocument()
+    expect(within(accounts).queryByText('Lädt …')).not.toBeInTheDocument()
+
+    online = true
+    await user.click(within(accounts).getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await within(accounts).findByText('studi@example.org')).toBeInTheDocument()
+    expect(within(accounts).queryByRole('alert')).not.toBeInTheDocument()
+    await user.click(within(team).getByRole('button', { name: 'Erneut versuchen' }))
+    expect(await within(team).findByText('admin@example.org')).toBeInTheDocument()
+  })
+
+  it('keeps the reason of a failed action when the list cannot be loaded again', async () => {
+    const fetchMock = mockApi('superadmin', 'chef@example.org')
+    const api = fetchMock.getMockImplementation()
+    let online = true
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method === 'PUT') {
+        online = false
+        return respond({ error: 'internal' }, 500)
+      }
+      if (!online && String(input).startsWith('/api/admin/users?')) return respond({ error: 'internal' }, 500)
+      return api?.(input, init) ?? respond({}, 404)
+    })
+    const user = renderAdmin()
+
+    const accounts = await screen.findByRole('region', { name: 'Konten' })
+    const row = await within(accounts).findByText('studi@example.org')
+    await user.click(within(row.closest('tr') as HTMLElement).getByRole('checkbox', { name: /Adminrechte/ }))
+    const confirm = await screen.findByRole('alertdialog', { name: 'Adminrechte vergeben?' })
+    await user.click(within(confirm).getByRole('button', { name: i18n.t('admin:confirm.grant_admin.label') }))
+    await user.click(await within(accounts).findByRole('button', { name: 'Erneut versuchen' }))
+    expect(within(accounts).getByText(i18n.t('admin:messages.failed'))).toBeInTheDocument()
+  })
+
   it('hides admin management from regular admins', async () => {
     mockApi('admin', 'admin@example.org')
     renderAdmin()
