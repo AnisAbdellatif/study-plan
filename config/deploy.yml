@@ -48,6 +48,9 @@ proxy:
 
 deploy_timeout: 60
 
+# Longer than the 100 s a chat answer may take (run-chat.ts), so a deploy doesn't cut off an open one.
+drain_timeout: 110
+
 env:
   clear:
     NODE_ENV: production
@@ -71,7 +74,8 @@ ssh:
   port: <%= ENV.fetch("SP_SSH_PORT", "22") %>
 
 # Container logs are rotated at 3 x 10 MB, so they don't grow forever. The app logs no IP addresses and the host's
-# Caddy must write no access log, as the privacy policy states; update the policy if either changes.
+# Caddy must write no access log, as the privacy policy states; update the policy if either changes. kamal-proxy does
+# log every request with the visitor's address, path and query string, and has no option to leave them out.
 logging:
   driver: json-file
   options:

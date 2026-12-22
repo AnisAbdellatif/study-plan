@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.5
       - run: bun ci
       - run: bun run lint
       - run: bun run typecheck
@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.5
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
@@ -81,7 +81,7 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.5
       - run: bun ci
       - run: bunx vitest run --project api
 
@@ -117,8 +117,10 @@ jobs:
           # Kamal only runs images labelled with its service: `service:` in config/deploy.yml.
           labels: service=study-plan
           tags: ${{ env.IMAGE }}:${{ github.sha }}
-          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ github.ref_name }}
-          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ github.ref_name }},mode=max
+          # GitHub scopes this cache by branch, so a dev build can't put layers into main's. A registry cache could be
+          # overwritten by any job with packages: write.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           # Operator details for the legal pages, compiled into the web app. Set them as repository variables.
           build-args: |
             VITE_OPERATOR_NAME=${{ vars.VITE_OPERATOR_NAME }}

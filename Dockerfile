@@ -2,7 +2,7 @@
 # One image for the whole app: the API serves the built web app from the same origin.
 # Build: docker build -t study-plan .   CI builds it for deploys; Kamal runs it with PostgreSQL (config/deploy.yml).
 
-ARG BUN_VERSION=1.4.2
+ARG BUN_VERSION=1.4.5
 
 # Dependencies for building, cached as long as the manifests and the lockfile don't change.
 FROM oven/bun:${BUN_VERSION} AS deps
@@ -27,14 +27,14 @@ COPY packages/shared packages/shared
 COPY apps/web apps/web
 RUN bun run build
 
-# Runtime dependencies only.
+# Runtime dependencies of the API only: the web app is already compiled.
 FROM oven/bun:${BUN_VERSION} AS prod-deps
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY packages/shared/package.json packages/shared/
-RUN bun install --frozen-lockfile --production
+RUN bun install --frozen-lockfile --production --filter '@study-plan/api'
 
 FROM oven/bun:${BUN_VERSION}-slim
 WORKDIR /app
